@@ -59,6 +59,7 @@ service cloud.firestore {
              data.wearCount is int && data.wearCount >= 0 && data.wearCount <= 10000 &&
              data.listedOnMarket is bool &&
              data.imageKey is string && data.imageKey.size() <= 200 &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -93,6 +94,7 @@ service cloud.firestore {
              data.distanceKm is int && data.distanceKm >= 0 && data.distanceKm <= 200 &&
              data.meetupSpot is string && data.meetupSpot.size() <= 120 &&
              data.imageKey is string && data.imageKey.size() <= 200 &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
              data.aiVerified is bool &&
              data.bumped is bool &&
              data.status is string && data.status in ['ACTIVE', 'RESERVED', 'SOLD'] &&
@@ -118,6 +120,22 @@ service cloud.firestore {
              data.co2SavedKg is number && data.co2SavedKg >= 0 && data.co2SavedKg <= 10000 &&
              data.waterSavedLiters is number && data.waterSavedLiters >= 0 && data.waterSavedLiters <= 100000 &&
              data.retailSavingsUsd is number && data.retailSavingsUsd >= 0 && data.retailSavingsUsd <= 100000 &&
+             (!('listingIds' in data) || (
+               data.listingIds is list &&
+               data.listingIds.size() >= 1 &&
+               data.listingIds.size() <= 20 &&
+               data.listingIds[0] == data.listingId
+             )) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRating(data) {
+      return data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+             data.raterId is string && data.raterId.size() >= 1 && data.raterId.size() <= 128 &&
+             data.rateeId is string && data.rateeId.size() >= 1 && data.rateeId.size() <= 128 &&
+             data.raterId != data.rateeId &&
+             data.stars is int && data.stars >= 1 && data.stars <= 5 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -182,7 +200,7 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'userId', 'title', 'category', 'brand', 'color', 'condition',
-                           'purchasePriceUsd', 'wearCount', 'listedOnMarket', 'imageKey',
+                           'purchasePriceUsd', 'wearCount', 'listedOnMarket', 'imageKey', 'imageUrl',
                            'createdAt', 'updatedAt'
                          ]) &&
                          isValidWardrobeItem(incoming());
@@ -263,7 +281,7 @@ service cloud.firestore {
                          'sellerId', 'sellerName', 'sellerVerified', 'sellerPro',
                          'title', 'description', 'category', 'brand', 'color', 'condition',
                          'priceUsd', 'originalRetailUsd', 'co2SavedKg', 'waterSavedLiters',
-                         'neighborhood', 'distanceKm', 'meetupSpot', 'imageKey',
+                         'neighborhood', 'distanceKm', 'meetupSpot', 'imageKey', 'imageUrl',
                          'aiVerified', 'bumped', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidListing(incoming());
@@ -328,7 +346,7 @@ service cloud.firestore {
                          'co2SavedKg', 'waterSavedLiters', 'retailSavingsUsd', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'listingId', 'listingTitle', 'bundleCount', 'buyerId', 'sellerId',
+                         'listingId', 'listingIds', 'listingTitle', 'bundleCount', 'buyerId', 'sellerId',
                          'sellerName', 'itemSubtotalUsd', 'buyerProtectionFeeUsd', 'shippingFeeUsd',
                          'totalPaidUsd', 'deliveryMethod', 'fulfillmentInfo', 'escrowStatus',
                          'co2SavedKg', 'waterSavedLiters', 'retailSavingsUsd', 'createdAt', 'updatedAt'
@@ -409,6 +427,32 @@ service cloud.firestore {
                        );
 
       allow delete: if false;
+    }
+
+    match /ratings/{ratingId} {
+      allow get: if isSignedIn() && (
+        existing().raterId == request.auth.uid ||
+        existing().rateeId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        existing().raterId == request.auth.uid ||
+        existing().rateeId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       ratingId == incoming().orderId + '_' + incoming().raterId &&
+                       incoming().raterId == request.auth.uid &&
+                       incoming().keys().hasOnly([
+                         'orderId', 'raterId', 'rateeId', 'stars', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRating(incoming()) &&
+                       exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+                       get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.escrowStatus == 'RELEASED' &&
+                       get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.buyerId == request.auth.uid &&
+                       get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.sellerId == incoming().rateeId;
+
+      allow update, delete: if false;
     }
   }
 }

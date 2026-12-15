@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.listingMatchesAlert
 import com.example.data.model.AiTaskState
 import com.example.data.model.DeliveryMethod
 import com.example.data.model.DropAlert
@@ -144,15 +145,7 @@ fun DiscoverScreen(
     val alerts = (alertsState as? UiState.Success)?.data.orEmpty()
     val matchedAlertIds = remember(allListings, alerts) {
         allListings.filter { listing ->
-            alerts.any { alert ->
-                alert.active &&
-                    (alert.category == "ALL" || alert.category == listing.category) &&
-                    listing.priceUsd <= alert.maxBudgetUsd &&
-                    listing.distanceKm <= alert.radiusKm &&
-                    (listing.title.contains(alert.keyword, ignoreCase = true) ||
-                        listing.description.contains(alert.keyword, ignoreCase = true) ||
-                        listing.brand.contains(alert.keyword, ignoreCase = true))
-            }
+            alerts.any { alert -> listingMatchesAlert(listing, alert) }
         }.map { it.id }.toSet()
     }
 
@@ -706,7 +699,8 @@ private fun ListingCard(
                     imageKey = listing.imageKey,
                     category = category,
                     contentDescription = listing.title,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    imageUrl = listing.imageUrl
                 )
                 Row(
                     modifier = Modifier
@@ -917,7 +911,8 @@ private fun ListingDetailSheet(
                     imageKey = listing.imageKey,
                     category = category,
                     contentDescription = listing.title,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    imageUrl = listing.imageUrl
                 )
                 EcoSavingsPill(
                     co2Kg = listing.co2SavedKg,

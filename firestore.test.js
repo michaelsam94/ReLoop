@@ -280,3 +280,159 @@ test("Escrow orders and swap proposals: participant isolation, terminal state lo
     })
   );
 });
+
+test("Optional imageUrl and listingIds stay compatible with older documents", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 10000);
+  const photoUrl = "https://firebasestorage.googleapis.com/v0/b/reloop/o/jacket.jpg?alt=media";
+
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("list_photo").set({
+      ...validListing(ALICE_UID, ts),
+      imageUrl: photoUrl,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("listings").doc("list_long_photo").set({
+      ...validListing(ALICE_UID, ts),
+      imageUrl: `https://example.com/${"a".repeat(500)}`,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID, ts))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("wardrobe").doc("w_photo").set({
+      userId: ALICE_UID,
+      title: "Canvas Chore Coat",
+      category: "FASHION",
+      brand: "Everlane",
+      color: "Olive",
+      condition: "LIKE_NEW",
+      purchasePriceUsd: 110,
+      wearCount: 4,
+      listedOnMarket: false,
+      imageKey: "sample_jacket",
+      imageUrl: photoUrl,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("listings").doc("list_bundle").set(validListing(ALICE_UID, ts)));
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_bundle").set({
+      listingId: "list_bundle",
+      listingIds: ["list_bundle", "list_extra"],
+      listingTitle: "Vintage Olive Chore Jacket (+1 bundled)",
+      bundleCount: 2,
+      buyerId: BOB_UID,
+      sellerId: ALICE_UID,
+      sellerName: "Alice Green",
+      itemSubtotalUsd: 70,
+      buyerProtectionFeeUsd: 4.25,
+      shippingFeeUsd: 3.5,
+      totalPaidUsd: 77.75,
+      deliveryMethod: "COURIER_LABEL",
+      fulfillmentInfo: "RELOOP-LBL-88412",
+      escrowStatus: "HELD",
+      co2SavedKg: 12,
+      waterSavedLiters: 3000,
+      retailSavingsUsd: 90,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("orders").doc("order_bad_bundle").set({
+      listingId: "list_bundle",
+      listingIds: ["list_extra", "list_bundle"],
+      listingTitle: "Mismatched bundle",
+      bundleCount: 2,
+      buyerId: BOB_UID,
+      sellerId: ALICE_UID,
+      sellerName: "Alice Green",
+      itemSubtotalUsd: 70,
+      buyerProtectionFeeUsd: 4.25,
+      shippingFeeUsd: 3.5,
+      totalPaidUsd: 77.75,
+      deliveryMethod: "COURIER_LABEL",
+      fulfillmentInfo: "RELOOP-LBL-88412",
+      escrowStatus: "HELD",
+      co2SavedKg: 12,
+      waterSavedLiters: 3000,
+      retailSavingsUsd: 90,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_bundle").update({
+      escrowStatus: "RELEASED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Buyer can rate a released order once, and only the parties can read it", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789").firestore();
+  const ts = new Date(Date.now() - 10000);
+
+  await assertSucceeds(aliceDb.collection("listings").doc("list_rate").set(validListing(ALICE_UID, ts)));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID, ts)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validProfile(BOB_UID, ts)));
+
+  const heldOrder = {
+    listingId: "list_rate",
+    listingTitle: "Vintage Olive Chore Jacket",
+    bundleCount: 1,
+    buyerId: BOB_UID,
+    sellerId: ALICE_UID,
+    sellerName: "Alice Green",
+    itemSubtotalUsd: 38,
+    buyerProtectionFeeUsd: 2.65,
+    shippingFeeUsd: 4.5,
+    totalPaidUsd: 45.15,
+    deliveryMethod: "SAFE_MEETUP",
+    fulfillmentInfo: "Library locker",
+    escrowStatus: "HELD",
+    co2SavedKg: 9.5,
+    waterSavedLiters: 2700,
+    retailSavingsUsd: 82,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertSucceeds(bobDb.collection("orders").doc("order_held").set(heldOrder));
+  const ratingWhileHeld = {
+    orderId: "order_held",
+    raterId: BOB_UID,
+    rateeId: ALICE_UID,
+    stars: 5,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  await assertFails(bobDb.collection("ratings").doc("order_held_bob_456").set(ratingWhileHeld));
+
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_held").update({
+      escrowStatus: "RELEASED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  const rating = {
+    ...ratingWhileHeld,
+    updatedAt: new Date(Date.now() - 500),
+  };
+  await assertFails(bobDb.collection("ratings").doc("wrong_id").set(rating));
+  await assertSucceeds(bobDb.collection("ratings").doc("order_held_bob_456").set(rating));
+  await assertFails(bobDb.collection("ratings").doc("order_held_bob_456").set(rating));
+  await assertSucceeds(aliceDb.collection("ratings").doc("order_held_bob_456").get());
+  await assertSucceeds(bobDb.collection("ratings").where("raterId", "==", BOB_UID).get());
+  await assertSucceeds(aliceDb.collection("ratings").where("rateeId", "==", ALICE_UID).get());
+  await assertFails(charlieDb.collection("ratings").doc("order_held_bob_456").get());
+});

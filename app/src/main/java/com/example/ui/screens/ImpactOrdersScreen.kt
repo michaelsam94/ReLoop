@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
@@ -65,6 +66,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.listingMatchesAlert
+import com.example.data.model.DealRating
 import com.example.data.model.DeliveryMethod
 import com.example.data.model.DropAlert
 import com.example.data.model.EscrowOrder
@@ -87,12 +90,15 @@ fun ImpactOrdersScreen(
     currentUserId: String,
     profileState: UiState<UserProfile?>,
     listingsState: UiState<List<Listing>>,
+    marketListingsState: UiState<List<Listing>>,
     ordersState: UiState<List<EscrowOrder>>,
     swapsState: UiState<List<SwapProposal>>,
     alertsState: UiState<List<DropAlert>>,
+    ratingsState: UiState<List<DealRating>>,
     isBusy: Boolean,
     onMarkShipped: (String, String) -> Unit,
     onConfirmEscrow: (EscrowOrder, EscrowStatus) -> Unit,
+    onRateSeller: (EscrowOrder, Int) -> Unit,
     onUpdateSwap: (String, SwapStatus) -> Unit,
     onCreateAlert: (String, String, Double, Long, () -> Unit) -> Unit,
     onToggleAlert: (DropAlert) -> Unit,
@@ -223,10 +229,18 @@ fun ImpactOrdersScreen(
                                     )
                                 }
                             } else {
+                                val ratedOrderIds = (ratingsState as? UiState.Success)?.data
+                                    .orEmpty()
+                                    .filter { it.raterId == currentUserId }
+                                    .map { it.orderId }
+                                    .toSet()
                                 items(orders, key = { it.id }) { order ->
                                     EscrowOrderCard(
                                         order = order,
                                         isBuyer = order.buyerId == currentUserId,
+                                        showRating = order.buyerId == currentUserId &&
+                                            order.escrowStatus == EscrowStatus.RELEASED.name &&
+                                            order.id !in ratedOrderIds,
                                         onMarkShipped = {
                                             onMarkShipped(order.id, order.fulfillmentInfo)
                                         },
@@ -235,7 +249,8 @@ fun ImpactOrdersScreen(
                                         },
                                         onDispute = {
                                             onConfirmEscrow(order, EscrowStatus.DISPUTED)
-                                        }
+                                        },
+                                        onRate = { stars -> onRateSeller(order, stars) }
                                     )
                                 }
                             }
@@ -262,7 +277,7 @@ fun ImpactOrdersScreen(
                         }
                     }
 
-                    val activeListings = (listingsState as? UiState.Success)?.data.orEmpty()
+                    val activeListings = (marketListingsState as? UiState.Success)?.data.orEmpty()
                     val alerts = (alertsState as? UiState.Success)?.data.orEmpty()
                     if (alerts.isEmpty()) {
                         item {
@@ -275,11 +290,7 @@ fun ImpactOrdersScreen(
                     } else {
                         items(alerts, key = { it.id }) { alert ->
                             val matchCount = activeListings.count { listing ->
-                                (alert.category == "ALL" || alert.category == listing.category) &&
-                                    listing.priceUsd <= alert.maxBudgetUsd &&
-                                    listing.distanceKm <= alert.radiusKm &&
-                                    (listing.title.contains(alert.keyword, ignoreCase = true) ||
-                                        listing.brand.contains(alert.keyword, ignoreCase = true))
+                                listingMatchesAlert(listing, alert)
                             }
                             DropAlertCard(
                                 alert = alert,
@@ -522,9 +533,11 @@ private fun EcoMetricCard(
 private fun EscrowOrderCard(
     order: EscrowOrder,
     isBuyer: Boolean,
+    showRating: Boolean,
     onMarkShipped: () -> Unit,
     onRelease: () -> Unit,
-    onDispute: () -> Unit
+    onDispute: () -> Unit,
+    onRate: (Int) -> Unit
 ) {
     val status = EscrowStatus.fromRaw(order.escrowStatus)
     val delivery = DeliveryMethod.fromRaw(order.deliveryMethod)
@@ -588,6 +601,24 @@ private fun EscrowOrderCard(
                         modifier = Modifier.weight(0.7f)
                     ) {
                         Text("Dispute")
+                    }
+                }
+            }
+
+            if (showRating) {
+                Text("Rate this seller", style = MaterialTheme.typography.labelMedium)
+                Row {
+                    (1..5).forEach { star ->
+                        IconButton(
+                            onClick = { onRate(star) },
+                            modifier = Modifier.testTag("rate_star_$star")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = "Rate $star stars",
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
                     }
                 }
             }

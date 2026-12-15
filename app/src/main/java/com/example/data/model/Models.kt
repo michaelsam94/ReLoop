@@ -115,6 +115,7 @@ data class WardrobeItem(
     val wearCount: Long = 0L,
     val listedOnMarket: Boolean = false,
     val imageKey: String = "",
+    val imageUrl: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -158,6 +159,7 @@ data class Listing(
     val distanceKm: Long = 2L,
     val meetupSpot: String = "Public Library Safe-Exchange Locker",
     val imageKey: String = "",
+    val imageUrl: String = "",
     val aiVerified: Boolean = false,
     val bumped: Boolean = false,
     val status: String = ListingStatus.ACTIVE.name,
@@ -171,6 +173,7 @@ data class Listing(
 data class EscrowOrder(
     @DocumentId val id: String = "",
     val listingId: String = "",
+    val listingIds: List<String> = emptyList(),
     val listingTitle: String = "",
     val bundleCount: Long = 1L,
     val buyerId: String = "",
@@ -202,6 +205,18 @@ data class SwapProposal(
     val offeredTitle: String = "",
     val offeredCondition: String = ItemCondition.GENTLY_USED.name,
     val status: String = SwapStatus.PENDING.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DealRating(
+    @DocumentId val id: String = "",
+    val orderId: String = "",
+    val raterId: String = "",
+    val rateeId: String = "",
+    val stars: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

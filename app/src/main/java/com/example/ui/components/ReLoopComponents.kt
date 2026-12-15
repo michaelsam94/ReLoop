@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.ItemCondition
 import com.example.data.model.MarketplaceCategory
@@ -92,10 +93,18 @@ fun ListingArtwork(
     imageKey: String,
     category: MarketplaceCategory,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    imageUrl: String = ""
 ) {
     val drawableId = sampleDrawableForKey(imageKey)
-    if (drawableId != null) {
+    if (imageUrl.startsWith("http")) {
+        AsyncImage(
+            model = imageUrl,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else if (drawableId != null) {
         Image(
             painter = painterResource(id = drawableId),
             contentDescription = contentDescription,

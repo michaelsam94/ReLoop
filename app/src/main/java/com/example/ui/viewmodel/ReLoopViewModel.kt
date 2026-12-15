@@ -5,9 +5,11 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.ReLoopAiRepository
+import com.example.data.compressListingJpeg
 import com.example.data.model.AiListingDraft
 import com.example.data.model.AiTaskState
 import com.example.data.model.CleanedImageResult
+import com.example.data.model.DealRating
 import com.example.data.model.DeliveryMethod
 import com.example.data.model.DropAlert
 import com.example.data.model.EscrowOrder
@@ -48,7 +50,8 @@ data class SellPrefill(
     val condition: ItemCondition = ItemCondition.GENTLY_USED,
     val suggestedPriceUsd: Double = 0.0,
     val originalRetailUsd: Double = 0.0,
-    val imageKey: String = ""
+    val imageKey: String = "",
+    val imageUrl: String = ""
 )
 
 class ReLoopViewModel(
@@ -95,6 +98,9 @@ class ReLoopViewModel(
 
     val swapsState: StateFlow<UiState<List<SwapProposal>>> =
         repository.observeSwaps(currentUserId).toUiStateFlow("swap proposals")
+
+    val ratingsState: StateFlow<UiState<List<DealRating>>> =
+        repository.observeMyRatings(currentUserId).toUiStateFlow("ratings")
 
     private val _aiListingState = MutableStateFlow<AiTaskState<AiListingDraft>>(AiTaskState.Idle)
     val aiListingState: StateFlow<AiTaskState<AiListingDraft>> = _aiListingState.asStateFlow()
@@ -209,6 +215,8 @@ class ReLoopViewModel(
         aiVerified: Boolean,
         bumped: Boolean,
         wardrobeItemId: String = "",
+        photo: Bitmap? = null,
+        existingImageUrl: String = "",
         onPublished: () -> Unit
     ) {
         val profile = (profileState.value as? UiState.Success)?.data
@@ -218,6 +226,13 @@ class ReLoopViewModel(
 
         viewModelScope.launch {
             _isBusy.value = true
+            val imageJpeg = try {
+                photo?.let { compressListingJpeg(it) }
+            } catch (e: Exception) {
+                _feedbackBanner.value = e.localizedMessage ?: "Could not prepare the photo."
+                _isBusy.value = false
+                return@launch
+            }
             repository.publishListing(
                 sellerName = sellerName,
                 sellerPro = sellerPro,
@@ -235,7 +250,9 @@ class ReLoopViewModel(
                 meetupSpot = meetupSpot,
                 imageKey = imageKey,
                 aiVerified = aiVerified,
-                bumped = bumped
+                bumped = bumped,
+                imageJpeg = imageJpeg,
+                existingImageUrl = existingImageUrl
             ).onSuccess {
                 if (wardrobeItemId.isNotBlank()) {
                     repository.markWardrobeItemListed(wardrobeItemId, true)
@@ -347,7 +364,18 @@ class ReLoopViewModel(
         viewModelScope.launch {
             repository.updateSwapStatus(swapId, newStatus)
                 .onSuccess { _feedbackBanner.value = "Swap updated to ${newStatus.label}." }
-                .onFailure { err -> _feedbackBanner.value = err.localizedMessage ?: "Failed to update swap." }
+                .onFailure { err ->
+                    _feedbackBanner.value = err.localizedMessage
+                        ?: "This listing is no longer available to swap."
+                }
+        }
+    }
+
+    fun rateSeller(order: EscrowOrder, stars: Int) {
+        viewModelScope.launch {
+            repository.submitBuyerRating(order, stars)
+                .onSuccess { _feedbackBanner.value = "Thanks for rating this seller." }
+                .onFailure { err -> _feedbackBanner.value = err.localizedMessage ?: "Could not save rating." }
         }
     }
 
@@ -360,11 +388,29 @@ class ReLoopViewModel(
         purchasePriceUsd: Double,
         wearCount: Long,
         imageKey: String,
+        photo: Bitmap?,
         onAdded: () -> Unit
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            repository.addWardrobeItem(title, category, brand, color, condition, purchasePriceUsd, wearCount, imageKey)
+            val imageJpeg = try {
+                photo?.let { compressListingJpeg(it) }
+            } catch (e: Exception) {
+                _feedbackBanner.value = e.localizedMessage ?: "Could not prepare the photo."
+                _isBusy.value = false
+                return@launch
+            }
+            repository.addWardrobeItem(
+                title,
+                category,
+                brand,
+                color,
+                condition,
+                purchasePriceUsd,
+                wearCount,
+                imageKey,
+                imageJpeg
+            )
                 .onSuccess {
                     _feedbackBanner.value = "Added to your digitized wardrobe."
                     onAdded()

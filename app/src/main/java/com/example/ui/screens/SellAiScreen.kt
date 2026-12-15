@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AiListingDraft
 import com.example.data.model.AiTaskState
@@ -93,13 +94,17 @@ fun SellAiScreen(
         imageKey: String,
         aiVerified: Boolean,
         bumped: Boolean,
-        wardrobeItemId: String
+        wardrobeItemId: String,
+        photo: Bitmap?,
+        existingImageUrl: String
     ) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
     var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var photoToUpload by remember { mutableStateOf<Bitmap?>(null) }
+    var existingImageUrl by remember { mutableStateOf("") }
     var imageKey by remember { mutableStateOf("sample_jacket") }
     var wardrobeItemId by remember { mutableStateOf("") }
 
@@ -129,12 +134,18 @@ fun SellAiScreen(
             priceText = if (prefill.suggestedPriceUsd > 0) prefill.suggestedPriceUsd.toString() else ""
             retailText = if (prefill.originalRetailUsd > 0) prefill.originalRetailUsd.toString() else ""
             imageKey = prefill.imageKey.ifBlank { defaultImageKeyForCategory(prefill.category) }
+            existingImageUrl = prefill.imageUrl
+            photoToUpload = null
             co2SavedKg = prefill.category.defaultCo2Kg
             waterSavedLiters = prefill.category.defaultWaterLiters
             if (description.isBlank()) {
                 description = "Pre-loved ${prefill.brand.ifBlank { "" }} ${prefill.title} from my ReLoop wardrobe. Ready for a second life!".trim()
             }
-            decodeSampleBitmap(context, imageKey)?.let { selectedBitmap = it }
+            if (prefill.imageUrl.startsWith("http")) {
+                selectedBitmap = null
+            } else {
+                decodeSampleBitmap(context, imageKey)?.let { selectedBitmap = it }
+            }
         }
     }
 
@@ -162,6 +173,8 @@ fun SellAiScreen(
     LaunchedEffect(aiBackgroundState) {
         if (aiBackgroundState is AiTaskState.Success) {
             selectedBitmap = aiBackgroundState.data.bitmap
+            photoToUpload = aiBackgroundState.data.bitmap
+            existingImageUrl = ""
         }
     }
 
@@ -171,6 +184,8 @@ fun SellAiScreen(
         if (uri != null) {
             decodeBitmapFromUri(context, uri)?.let { bmp ->
                 selectedBitmap = bmp
+                photoToUpload = bmp
+                existingImageUrl = ""
                 imageKey = defaultImageKeyForCategory(category)
                 onResetAi()
                 onAnalyzePhoto(bmp)
@@ -214,10 +229,21 @@ fun SellAiScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     val bmp = selectedBitmap
+                    val savedUrl = existingImageUrl
                     if (bmp != null) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "Selected item photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(200.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                        )
+                    } else if (savedUrl.startsWith("http")) {
+                        AsyncImage(
+                            model = savedUrl,
+                            contentDescription = "Saved item photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -302,6 +328,8 @@ fun SellAiScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 imageKey = "sample_jacket"
+                                photoToUpload = null
+                                existingImageUrl = ""
                                 decodeSampleBitmap(context, "sample_jacket")?.let { b ->
                                     selectedBitmap = b
                                     onAnalyzePhoto(b)
@@ -314,6 +342,8 @@ fun SellAiScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 imageKey = "sample_tech"
+                                photoToUpload = null
+                                existingImageUrl = ""
                                 decodeSampleBitmap(context, "sample_tech")?.let { b ->
                                     selectedBitmap = b
                                     onAnalyzePhoto(b)
@@ -326,6 +356,8 @@ fun SellAiScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 imageKey = "sample_bakery"
+                                photoToUpload = null
+                                existingImageUrl = ""
                                 decodeSampleBitmap(context, "sample_bakery")?.let { b ->
                                     selectedBitmap = b
                                     onAnalyzePhoto(b)
@@ -617,7 +649,9 @@ fun SellAiScreen(
                         imageKey.ifBlank { defaultImageKeyForCategory(category) },
                         aiVerified,
                         bumpListing,
-                        wardrobeItemId
+                        wardrobeItemId,
+                        photoToUpload,
+                        existingImageUrl
                     )
                 },
                 enabled = !isBusy && title.trim().length >= 2 && description.trim().length >= 2,

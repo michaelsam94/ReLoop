@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Sell
@@ -48,6 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -58,6 +67,7 @@ import com.example.data.model.UiState
 import com.example.data.model.WardrobeItem
 import com.example.ui.components.ConditionBadge
 import com.example.ui.components.ListingArtwork
+import com.example.ui.components.decodeBitmapFromUri
 import com.example.ui.components.defaultImageKeyForCategory
 import com.example.ui.components.formatUsd
 import com.example.ui.viewmodel.SellPrefill
@@ -76,6 +86,7 @@ fun WardrobeScreen(
         purchasePriceUsd: Double,
         wearCount: Long,
         imageKey: String,
+        photo: Bitmap?,
         onDone: () -> Unit
     ) -> Unit,
     onLogWear: (WardrobeItem) -> Unit,
@@ -256,7 +267,8 @@ fun WardrobeScreen(
                                                 condition = cond,
                                                 suggestedPriceUsd = suggestedResale,
                                                 originalRetailUsd = item.purchasePriceUsd,
-                                                imageKey = item.imageKey.ifBlank { defaultImageKeyForCategory(cat) }
+                                                imageKey = item.imageKey.ifBlank { defaultImageKeyForCategory(cat) },
+                                                imageUrl = item.imageUrl
                                             )
                                         )
                                     }
@@ -278,6 +290,15 @@ fun WardrobeScreen(
         var wearsText by remember { mutableStateOf("2") }
         var category by remember { mutableStateOf(MarketplaceCategory.FASHION) }
         var condition by remember { mutableStateOf(ItemCondition.GENTLY_USED) }
+        var photo by remember { mutableStateOf<Bitmap?>(null) }
+        val context = LocalContext.current
+        val photoPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            if (uri != null) {
+                decodeBitmapFromUri(context, uri)?.let { photo = it }
+            }
+        }
 
         ModalBottomSheet(
             onDismissRequest = { showAddSheet = false },
@@ -290,6 +311,30 @@ fun WardrobeScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Add to Wardrobe Inventory", style = MaterialTheme.typography.headlineSmall)
+                val picked = photo
+                if (picked != null) {
+                    Image(
+                        bitmap = picked.asImageBitmap(),
+                        contentDescription = "Wardrobe item photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (picked == null) "Add photo" else "Replace photo")
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -353,7 +398,8 @@ fun WardrobeScreen(
                             condition,
                             priceText.toDoubleOrNull() ?: 0.0,
                             wearsText.toLongOrNull() ?: 0L,
-                            defaultImageKeyForCategory(category)
+                            defaultImageKeyForCategory(category),
+                            photo
                         ) {
                             showAddSheet = false
                         }
@@ -393,6 +439,7 @@ private fun WardrobeCard(
             ) {
                 ListingArtwork(
                     imageKey = item.imageKey,
+                    imageUrl = item.imageUrl,
                     category = category,
                     contentDescription = item.title,
                     modifier = Modifier

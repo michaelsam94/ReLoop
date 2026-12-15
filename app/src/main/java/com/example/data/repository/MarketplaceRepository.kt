@@ -2,6 +2,9 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.data.orderListingIds
+import com.example.data.ratingDocumentId
+import com.example.data.model.DealRating
 import com.example.data.model.DeliveryMethod
 import com.example.data.model.DropAlert
 import com.example.data.model.EscrowOrder
@@ -25,6 +28,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -37,7 +42,8 @@ import kotlin.math.roundToInt
 
 class MarketplaceRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val storage: FirebaseStorage = FirebaseStorage.getInstance()
 ) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -204,7 +210,8 @@ class MarketplaceRepository(
         condition: ItemCondition,
         purchasePriceUsd: Double,
         wearCount: Long,
-        imageKey: String
+        imageKey: String,
+        imageJpeg: ByteArray? = null
     ): Result<Unit> {
         val uidHint = auth.currentUser?.uid ?: "unauthenticated"
         var path = "users/$uidHint/wardrobe"
@@ -217,20 +224,25 @@ class MarketplaceRepository(
 
             val docRef = db.collection("users").document(uid).collection("wardrobe").document()
             path = docRef.path
-            val payload = mapOf(
-                "userId" to uid,
-                "title" to cleanTitle,
-                "category" to category.name,
-                "brand" to brand.trim().take(60),
-                "color" to color.trim().take(40),
-                "condition" to condition.name,
-                "purchasePriceUsd" to safePrice,
-                "wearCount" to safeWears,
-                "listedOnMarket" to false,
-                "imageKey" to imageKey.take(200),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
+            val imageUrl = uploadJpegIfPresent(
+                path = "users/$uid/wardrobe/${docRef.id}.jpg",
+                jpeg = imageJpeg
             )
+            val payload = buildMap<String, Any> {
+                put("userId", uid)
+                put("title", cleanTitle)
+                put("category", category.name)
+                put("brand", brand.trim().take(60))
+                put("color", color.trim().take(40))
+                put("condition", condition.name)
+                put("purchasePriceUsd", safePrice)
+                put("wearCount", safeWears)
+                put("listedOnMarket", false)
+                put("imageKey", imageKey.take(200))
+                if (imageUrl != null) put("imageUrl", imageUrl)
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -418,7 +430,9 @@ class MarketplaceRepository(
         meetupSpot: String,
         imageKey: String,
         aiVerified: Boolean,
-        bumped: Boolean
+        bumped: Boolean,
+        imageJpeg: ByteArray? = null,
+        existingImageUrl: String = ""
     ): Result<String> {
         var path = "listings"
         return try {
@@ -432,32 +446,38 @@ class MarketplaceRepository(
             val safeRetail = originalRetailUsd.coerceIn(safePrice, 100000.0)
             val docRef = db.collection("listings").document()
             path = docRef.path
-
-            val payload = mapOf(
-                "sellerId" to uid,
-                "sellerName" to sellerName.trim().ifBlank { "Circular Member" }.take(80),
-                "sellerVerified" to true,
-                "sellerPro" to sellerPro,
-                "title" to cleanTitle,
-                "description" to cleanDesc,
-                "category" to category.name,
-                "brand" to brand.trim().take(60),
-                "color" to color.trim().take(40),
-                "condition" to condition.name,
-                "priceUsd" to safePrice,
-                "originalRetailUsd" to safeRetail,
-                "co2SavedKg" to co2SavedKg.coerceIn(0.0, 10000.0),
-                "waterSavedLiters" to waterSavedLiters.coerceIn(0.0, 100000.0),
-                "neighborhood" to neighborhood.trim().ifBlank { "Mission District" }.take(80),
-                "distanceKm" to 2L,
-                "meetupSpot" to meetupSpot.trim().take(120),
-                "imageKey" to imageKey.take(200),
-                "aiVerified" to aiVerified,
-                "bumped" to bumped,
-                "status" to ListingStatus.ACTIVE.name,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
+            val uploadedUrl = uploadJpegIfPresent(
+                path = "users/$uid/listings/${docRef.id}.jpg",
+                jpeg = imageJpeg
             )
+            val imageUrl = uploadedUrl ?: reusableImageUrl(existingImageUrl)
+
+            val payload = buildMap<String, Any> {
+                put("sellerId", uid)
+                put("sellerName", sellerName.trim().ifBlank { "Circular Member" }.take(80))
+                put("sellerVerified", true)
+                put("sellerPro", sellerPro)
+                put("title", cleanTitle)
+                put("description", cleanDesc)
+                put("category", category.name)
+                put("brand", brand.trim().take(60))
+                put("color", color.trim().take(40))
+                put("condition", condition.name)
+                put("priceUsd", safePrice)
+                put("originalRetailUsd", safeRetail)
+                put("co2SavedKg", co2SavedKg.coerceIn(0.0, 10000.0))
+                put("waterSavedLiters", waterSavedLiters.coerceIn(0.0, 100000.0))
+                put("neighborhood", neighborhood.trim().ifBlank { "Mission District" }.take(80))
+                put("distanceKm", 2L)
+                put("meetupSpot", meetupSpot.trim().take(120))
+                put("imageKey", imageKey.take(200))
+                if (imageUrl != null) put("imageUrl", imageUrl)
+                put("aiVerified", aiVerified)
+                put("bumped", bumped)
+                put("status", ListingStatus.ACTIVE.name)
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             docRef.set(payload).await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -583,8 +603,10 @@ class MarketplaceRepository(
                 listing.title
             }.take(120)
 
+            val listingIds = allItems.map { it.id }.distinct().take(20)
             val orderPayload = mapOf(
                 "listingId" to listing.id,
+                "listingIds" to listingIds,
                 "listingTitle" to titleSummary,
                 "bundleCount" to allItems.size.toLong(),
                 "buyerId" to uid,
@@ -666,14 +688,23 @@ class MarketplaceRepository(
                 .await()
 
             if (newStatus == EscrowStatus.RELEASED) {
-                db.collection("listings").document(order.listingId)
-                    .update(
-                        mapOf(
-                            "status" to ListingStatus.SOLD.name,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                    .await()
+                val unsold = mutableListOf<String>()
+                orderListingIds(order).forEach { listingId ->
+                    try {
+                        db.collection("listings").document(listingId)
+                            .update(
+                                mapOf(
+                                    "status" to ListingStatus.SOLD.name,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            .await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        unsold += listingId
+                    }
+                }
 
                 // Update buyer's eco-impact totals atomically
                 db.collection("users").document(uid)
@@ -687,6 +718,13 @@ class MarketplaceRepository(
                         )
                     )
                     .await()
+                if (unsold.isNotEmpty()) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Escrow released, but these items could not be marked sold: ${unsold.joinToString()}"
+                        )
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -759,12 +797,67 @@ class MarketplaceRepository(
     suspend fun updateSwapStatus(swapId: String, newStatus: SwapStatus): Result<Unit> {
         val path = "swaps/$swapId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(swapId.isNotBlank()) { "Swap ID required." }
-            db.collection("swaps").document(swapId)
-                .update(
+            if (newStatus == SwapStatus.ACCEPTED) {
+                acceptSwapAndCloseListing(swapId, uid)
+            } else {
+                db.collection("swaps").document(swapId)
+                    .update(
+                        mapOf(
+                            "status" to newStatus.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    .await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeMyRatings(userId: String): Flow<List<DealRating>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch" }
+        val givenFlow = db.collection("ratings")
+            .whereEqualTo("raterId", uid)
+            .snapshots()
+            .map { it.toObjects(DealRating::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        val receivedFlow = db.collection("ratings")
+            .whereEqualTo("rateeId", uid)
+            .snapshots()
+            .map { it.toObjects(DealRating::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        emitAll(
+            combine(givenFlow, receivedFlow) { given, received ->
+                (given + received)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }.logFirestoreErrors(uid, OperationType.LIST, "ratings")
+        )
+    }
+
+    suspend fun submitBuyerRating(order: EscrowOrder, stars: Int): Result<Unit> {
+        val path = "ratings/${ratingDocumentId(order.id, auth.currentUser?.uid ?: "unauthenticated")}"
+        return try {
+            val uid = requireUserId()
+            require(order.id.isNotBlank()) { "Order ID required." }
+            require(order.buyerId == uid) { "Only the buyer can rate this order." }
+            require(order.escrowStatus == EscrowStatus.RELEASED.name) { "Rate the seller after escrow is released." }
+            require(stars in 1..5) { "Rating must be from 1 to 5 stars." }
+            require(order.sellerId.isNotBlank() && order.sellerId != uid) { "This order has no seller to rate." }
+            val docId = ratingDocumentId(order.id, uid)
+            db.collection("ratings").document(docId)
+                .set(
                     mapOf(
-                        "status" to newStatus.name,
+                        "orderId" to order.id,
+                        "raterId" to uid,
+                        "rateeId" to order.sellerId,
+                        "stars" to stars,
+                        "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -773,8 +866,67 @@ class MarketplaceRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    private suspend fun acceptSwapAndCloseListing(swapId: String, uid: String) {
+        val swapRef = db.collection("swaps").document(swapId)
+        val swapSnap = swapRef.get().await()
+        val recipientId = swapSnap.getString("recipientId").orEmpty()
+        val targetId = swapSnap.getString("targetListingId").orEmpty()
+        require(recipientId == uid) { "Only the listing owner can accept this swap." }
+        require(targetId.isNotBlank()) { "Swap is missing its listing." }
+        val listingRef = db.collection("listings").document(targetId)
+        try {
+            db.runTransaction { transaction ->
+                val listingSnap = transaction.get(listingRef)
+                val sellerId = listingSnap.getString("sellerId")
+                val status = listingSnap.getString("status")
+                if (!listingSnap.exists() || sellerId != uid || status != ListingStatus.ACTIVE.name) {
+                    throw IllegalStateException("This listing is no longer available to swap.")
+                }
+                transaction.update(
+                    listingRef,
+                    mapOf(
+                        "status" to ListingStatus.SOLD.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                transaction.update(
+                    swapRef,
+                    mapOf(
+                        "status" to SwapStatus.ACCEPTED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val message = generateSequence<Throwable>(e) { it.cause }
+                .mapNotNull { it.message }
+                .firstOrNull { "no longer available" in it }
+            if (message != null) throw IllegalStateException(message)
+            throw e
+        }
+    }
+
+    private suspend fun uploadJpegIfPresent(path: String, jpeg: ByteArray?): String? {
+        if (jpeg == null || jpeg.isEmpty()) return null
+        val ref = storage.reference.child(path)
+        val metadata = StorageMetadata.Builder().setContentType("image/jpeg").build()
+        ref.putBytes(jpeg, metadata).await()
+        val url = ref.downloadUrl.await().toString()
+        require(url.length <= 500) { "Photo link is too long to save." }
+        return url
+    }
+
+    private fun reusableImageUrl(url: String): String? {
+        val clean = url.trim()
+        if (!clean.startsWith("http")) return null
+        require(clean.length <= 500) { "Photo link is too long to save." }
+        return clean
     }
 }

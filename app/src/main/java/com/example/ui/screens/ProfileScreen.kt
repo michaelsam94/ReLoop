@@ -47,14 +47,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Listing
 import com.example.data.model.ListingStatus
+import com.example.data.formatRatingLabel
+import com.example.data.model.DealRating
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.formatUsd
 
 @Composable
 fun ProfileScreen(
+    currentUserId: String,
     profileState: UiState<UserProfile?>,
     myListingsState: UiState<List<Listing>>,
+    ratingsState: UiState<List<DealRating>>,
     isBusy: Boolean,
     onSaveProfile: (displayName: String, neighborhood: String, sellerPro: Boolean) -> Unit,
     onToggleBump: (Listing) -> Unit,
@@ -76,6 +80,10 @@ fun ProfileScreen(
     }
 
     val myListings = (myListingsState as? UiState.Success)?.data.orEmpty()
+    val receivedStars = (ratingsState as? UiState.Success)?.data
+        .orEmpty()
+        .filter { it.rateeId == currentUserId }
+        .map { it.stars.toInt() }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -158,7 +166,7 @@ fun ProfileScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "${profile?.ratingAvg ?: 5.0} Rating",
+                                    text = formatRatingLabel(receivedStars),
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }

@@ -74,6 +74,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.storage.FirebaseStorage
 
 private data class NavDestination(
     val route: String,
@@ -149,7 +150,10 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
                 ReLoopViewModel(
-                    repository = MarketplaceRepository(db),
+                    repository = MarketplaceRepository(
+                        db = db,
+                        storage = FirebaseStorage.getInstance()
+                    ),
                     aiRepository = ReLoopAiRepository(),
                     currentUserId = currentUserId,
                     firebaseUser = firebaseUser
@@ -169,6 +173,7 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
     val alertsState by viewModel.alertsState.collectAsStateWithLifecycle()
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
     val swapsState by viewModel.swapsState.collectAsStateWithLifecycle()
+    val ratingsState by viewModel.ratingsState.collectAsStateWithLifecycle()
 
     val aiListingState by viewModel.aiListingState.collectAsStateWithLifecycle()
     val aiBackgroundState by viewModel.aiBackgroundState.collectAsStateWithLifecycle()
@@ -288,7 +293,7 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                             onAnalyzePhoto = viewModel::analyzePhotoForListing,
                             onCleanBackground = viewModel::cleanPhotoBackground,
                             onResetAi = viewModel::resetAiListing,
-                            onPublishListing = { title, desc, cat, brand, color, cond, price, retail, co2, water, meetup, imgKey, aiVer, bumped, wardrobeId ->
+                            onPublishListing = { title, desc, cat, brand, color, cond, price, retail, co2, water, meetup, imgKey, aiVer, bumped, wardrobeId, photo, existingUrl ->
                                 viewModel.publishListing(
                                     title = title,
                                     description = desc,
@@ -305,6 +310,8 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                                     aiVerified = aiVer,
                                     bumped = bumped,
                                     wardrobeItemId = wardrobeId,
+                                    photo = photo,
+                                    existingImageUrl = existingUrl,
                                     onPublished = {
                                         viewModel.resetAiListing()
                                         navigateToTab("discover")
@@ -334,12 +341,15 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                             currentUserId = currentUserId,
                             profileState = profileState,
                             listingsState = myListingsState,
+                            marketListingsState = activeListingsState,
                             ordersState = ordersState,
                             swapsState = swapsState,
                             alertsState = alertsState,
+                            ratingsState = ratingsState,
                             isBusy = isBusy,
                             onMarkShipped = viewModel::markOrderShipped,
                             onConfirmEscrow = viewModel::confirmEscrowOutcome,
+                            onRateSeller = viewModel::rateSeller,
                             onUpdateSwap = viewModel::updateSwap,
                             onCreateAlert = viewModel::createDropAlert,
                             onToggleAlert = viewModel::toggleAlert,
@@ -349,8 +359,10 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
 
                     composable("profile") {
                         ProfileScreen(
+                            currentUserId = currentUserId,
                             profileState = profileState,
                             myListingsState = myListingsState,
+                            ratingsState = ratingsState,
                             isBusy = isBusy,
                             onSaveProfile = viewModel::updateProfile,
                             onToggleBump = viewModel::toggleBump,
