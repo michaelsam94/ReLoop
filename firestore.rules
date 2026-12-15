@@ -1,0 +1,414 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['FASHION', 'TECH', 'FOOD_RESCUE', 'FREECYCLE'];
+    }
+
+    function isValidCondition(cond) {
+      return cond in ['LIKE_NEW', 'GENTLY_USED', 'REFURBISHED_A', 'FREE_SHARE', 'SURPLUS_BAG'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.verifiedIdentity is bool &&
+             data.sellerPro is bool &&
+             data.responseBadge is string && data.responseBadge.size() >= 1 && data.responseBadge.size() <= 40 &&
+             data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80 &&
+             data.co2SavedKg is number && data.co2SavedKg >= 0 && data.co2SavedKg <= 100000 &&
+             data.waterSavedLiters is number && data.waterSavedLiters >= 0 && data.waterSavedLiters <= 10000000 &&
+             data.moneySavedUsd is number && data.moneySavedUsd >= 0 && data.moneySavedUsd <= 1000000 &&
+             data.dealsCompleted is int && data.dealsCompleted >= 0 && data.dealsCompleted <= 100000 &&
+             data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWardrobeItem(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.brand is string && data.brand.size() <= 60 &&
+             data.color is string && data.color.size() <= 40 &&
+             data.condition is string && isValidCondition(data.condition) &&
+             data.purchasePriceUsd is number && data.purchasePriceUsd >= 0 && data.purchasePriceUsd <= 50000 &&
+             data.wearCount is int && data.wearCount >= 0 && data.wearCount <= 10000 &&
+             data.listedOnMarket is bool &&
+             data.imageKey is string && data.imageKey.size() <= 200 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDropAlert(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 60 &&
+             data.category is string && data.category in ['ALL', 'FASHION', 'TECH', 'FOOD_RESCUE', 'FREECYCLE'] &&
+             data.maxBudgetUsd is number && data.maxBudgetUsd >= 0 && data.maxBudgetUsd <= 50000 &&
+             data.radiusKm is int && data.radiusKm >= 1 && data.radiusKm <= 200 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidListing(data) {
+      return data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
+             data.sellerVerified is bool &&
+             data.sellerPro is bool &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() >= 2 && data.description.size() <= 800 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.brand is string && data.brand.size() <= 60 &&
+             data.color is string && data.color.size() <= 40 &&
+             data.condition is string && isValidCondition(data.condition) &&
+             data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 50000 &&
+             data.originalRetailUsd is number && data.originalRetailUsd >= 0 && data.originalRetailUsd <= 100000 &&
+             data.co2SavedKg is number && data.co2SavedKg >= 0 && data.co2SavedKg <= 10000 &&
+             data.waterSavedLiters is number && data.waterSavedLiters >= 0 && data.waterSavedLiters <= 100000 &&
+             data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80 &&
+             data.distanceKm is int && data.distanceKm >= 0 && data.distanceKm <= 200 &&
+             data.meetupSpot is string && data.meetupSpot.size() <= 120 &&
+             data.imageKey is string && data.imageKey.size() <= 200 &&
+             data.aiVerified is bool &&
+             data.bumped is bool &&
+             data.status is string && data.status in ['ACTIVE', 'RESERVED', 'SOLD'] &&
+             (!('buyerId' in data) || (data.buyerId is string && data.buyerId.size() >= 1 && data.buyerId.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOrder(data) {
+      return isValidId(data.listingId) &&
+             data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 120 &&
+             data.bundleCount is int && data.bundleCount >= 1 && data.bundleCount <= 20 &&
+             data.buyerId is string && data.buyerId.size() >= 1 && data.buyerId.size() <= 128 &&
+             data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
+             data.itemSubtotalUsd is number && data.itemSubtotalUsd >= 0 && data.itemSubtotalUsd <= 50000 &&
+             data.buyerProtectionFeeUsd is number && data.buyerProtectionFeeUsd >= 0 && data.buyerProtectionFeeUsd <= 10000 &&
+             data.shippingFeeUsd is number && data.shippingFeeUsd >= 0 && data.shippingFeeUsd <= 500 &&
+             data.totalPaidUsd is number && data.totalPaidUsd >= 0 && data.totalPaidUsd <= 60000 &&
+             data.deliveryMethod is string && data.deliveryMethod in ['COURIER_LABEL', 'SAFE_MEETUP'] &&
+             data.fulfillmentInfo is string && data.fulfillmentInfo.size() >= 1 && data.fulfillmentInfo.size() <= 160 &&
+             data.escrowStatus is string && data.escrowStatus in ['HELD', 'SHIPPED', 'RELEASED', 'DISPUTED'] &&
+             data.co2SavedKg is number && data.co2SavedKg >= 0 && data.co2SavedKg <= 10000 &&
+             data.waterSavedLiters is number && data.waterSavedLiters >= 0 && data.waterSavedLiters <= 100000 &&
+             data.retailSavingsUsd is number && data.retailSavingsUsd >= 0 && data.retailSavingsUsd <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSwap(data) {
+      return data.proposerId is string && data.proposerId.size() >= 1 && data.proposerId.size() <= 128 &&
+             data.proposerName is string && data.proposerName.size() >= 1 && data.proposerName.size() <= 80 &&
+             data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128 &&
+             isValidId(data.targetListingId) &&
+             data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 120 &&
+             data.offeredTitle is string && data.offeredTitle.size() >= 1 && data.offeredTitle.size() <= 120 &&
+             data.offeredCondition is string && isValidCondition(data.offeredCondition) &&
+             data.status is string && data.status in ['PENDING', 'ACCEPTED', 'DECLINED', 'CANCELLED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'verifiedIdentity', 'sellerPro',
+                         'responseBadge', 'neighborhood', 'co2SavedKg', 'waterSavedLiters',
+                         'moneySavedUsd', 'dealsCompleted', 'ratingAvg', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'verifiedIdentity', 'sellerPro',
+                         'responseBadge', 'neighborhood', 'co2SavedKg', 'waterSavedLiters',
+                         'moneySavedUsd', 'dealsCompleted', 'ratingAvg', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'sellerPro', 'neighborhood', 'co2SavedKg',
+                         'waterSavedLiters', 'moneySavedUsd', 'dealsCompleted', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /wardrobe/{itemId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(itemId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'category', 'brand', 'color', 'condition',
+                           'purchasePriceUsd', 'wearCount', 'listedOnMarket', 'imageKey',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'category', 'brand', 'color', 'condition',
+                           'purchasePriceUsd', 'wearCount', 'listedOnMarket', 'imageKey',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWardrobeItem(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(itemId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidWardrobeItem(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'category', 'brand', 'color', 'condition',
+                           'purchasePriceUsd', 'wearCount', 'listedOnMarket', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(itemId) && request.auth.uid == userId;
+      }
+
+      match /alerts/{alertId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(alertId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'keyword', 'category', 'maxBudgetUsd',
+                           'radiusKm', 'active', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'keyword', 'category', 'maxBudgetUsd',
+                           'radiusKm', 'active', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidDropAlert(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(alertId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidDropAlert(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'keyword', 'category', 'maxBudgetUsd', 'radiusKm', 'active', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(alertId) && request.auth.uid == userId;
+      }
+    }
+
+    match /listings/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId) && (
+        existing().status == 'ACTIVE' ||
+        existing().sellerId == request.auth.uid ||
+        ('buyerId' in existing() && existing().buyerId == request.auth.uid)
+      );
+
+      allow list: if isSignedIn() && (
+        existing().status == 'ACTIVE' ||
+        existing().sellerId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       incoming().sellerId == request.auth.uid &&
+                       incoming().status == 'ACTIVE' &&
+                       !('buyerId' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'sellerId', 'sellerName', 'sellerVerified', 'sellerPro',
+                         'title', 'description', 'category', 'brand', 'color', 'condition',
+                         'priceUsd', 'originalRetailUsd', 'co2SavedKg', 'waterSavedLiters',
+                         'neighborhood', 'distanceKm', 'meetupSpot', 'imageKey',
+                         'aiVerified', 'bumped', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'sellerId', 'sellerName', 'sellerVerified', 'sellerPro',
+                         'title', 'description', 'category', 'brand', 'color', 'condition',
+                         'priceUsd', 'originalRetailUsd', 'co2SavedKg', 'waterSavedLiters',
+                         'neighborhood', 'distanceKm', 'meetupSpot', 'imageKey',
+                         'aiVerified', 'bumped', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidListing(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       existing().status != 'SOLD' &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidListing(incoming()) && (
+                         // Action 1: Seller edits, bumps, or marks listing sold
+                         (existing().sellerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'description', 'category', 'brand', 'color', 'condition',
+                            'priceUsd', 'originalRetailUsd', 'bumped', 'status', 'meetupSpot', 'updatedAt'
+                          ])) ||
+                         // Action 2: Buyer reserves active listing for escrow checkout
+                         (existing().sellerId != request.auth.uid &&
+                          existing().status == 'ACTIVE' &&
+                          incoming().status == 'RESERVED' &&
+                          incoming().buyerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'buyerId', 'updatedAt'
+                          ])) ||
+                         // Action 3: Buyer confirms delivery and marks reserved listing sold
+                         (existing().status == 'RESERVED' &&
+                          'buyerId' in existing() &&
+                          existing().buyerId == request.auth.uid &&
+                          incoming().status == 'SOLD' &&
+                          incoming().buyerId == existing().buyerId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       existing().sellerId == request.auth.uid &&
+                       existing().status == 'ACTIVE';
+    }
+
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        existing().buyerId == request.auth.uid ||
+        existing().sellerId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        existing().buyerId == request.auth.uid ||
+        existing().sellerId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       incoming().buyerId == request.auth.uid &&
+                       incoming().sellerId != request.auth.uid &&
+                       incoming().escrowStatus == 'HELD' &&
+                       incoming().keys().hasAll([
+                         'listingId', 'listingTitle', 'bundleCount', 'buyerId', 'sellerId',
+                         'sellerName', 'itemSubtotalUsd', 'buyerProtectionFeeUsd', 'shippingFeeUsd',
+                         'totalPaidUsd', 'deliveryMethod', 'fulfillmentInfo', 'escrowStatus',
+                         'co2SavedKg', 'waterSavedLiters', 'retailSavingsUsd', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'listingId', 'listingTitle', 'bundleCount', 'buyerId', 'sellerId',
+                         'sellerName', 'itemSubtotalUsd', 'buyerProtectionFeeUsd', 'shippingFeeUsd',
+                         'totalPaidUsd', 'deliveryMethod', 'fulfillmentInfo', 'escrowStatus',
+                         'co2SavedKg', 'waterSavedLiters', 'retailSavingsUsd', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidOrder(incoming()) &&
+                       exists(/databases/$(database)/documents/listings/$(incoming().listingId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       !(existing().escrowStatus in ['RELEASED', 'DISPUTED']) &&
+                       incoming().buyerId == existing().buyerId &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().listingId == existing().listingId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidOrder(incoming()) && (
+                         // Action 1: Seller marks shipped or ready at safe meetup spot
+                         (existing().sellerId == request.auth.uid &&
+                          existing().escrowStatus == 'HELD' &&
+                          incoming().escrowStatus == 'SHIPPED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'escrowStatus', 'fulfillmentInfo', 'updatedAt'
+                          ])) ||
+                         // Action 2: Buyer confirms delivery (releases escrow) or disputes
+                         (existing().buyerId == request.auth.uid &&
+                          (existing().escrowStatus == 'HELD' || existing().escrowStatus == 'SHIPPED') &&
+                          (incoming().escrowStatus == 'RELEASED' || incoming().escrowStatus == 'DISPUTED') &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'escrowStatus', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if false;
+    }
+
+    match /swaps/{swapId} {
+      allow get: if isSignedIn() && isValidId(swapId) && (
+        existing().proposerId == request.auth.uid ||
+        existing().recipientId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        existing().proposerId == request.auth.uid ||
+        existing().recipientId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(swapId) &&
+                       incoming().proposerId == request.auth.uid &&
+                       incoming().recipientId != request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll([
+                         'proposerId', 'proposerName', 'recipientId', 'targetListingId',
+                         'targetTitle', 'offeredTitle', 'offeredCondition', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'proposerId', 'proposerName', 'recipientId', 'targetListingId',
+                         'targetTitle', 'offeredTitle', 'offeredCondition', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSwap(incoming()) &&
+                       exists(/databases/$(database)/documents/listings/$(incoming().targetListingId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(swapId) &&
+                       existing().status == 'PENDING' &&
+                       incoming().proposerId == existing().proposerId &&
+                       incoming().recipientId == existing().recipientId &&
+                       incoming().targetListingId == existing().targetListingId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSwap(incoming()) && (
+                         (existing().recipientId == request.auth.uid &&
+                          incoming().status in ['ACCEPTED', 'DECLINED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (existing().proposerId == request.auth.uid &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+  }
+}

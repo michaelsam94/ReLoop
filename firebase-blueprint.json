@@ -1,0 +1,163 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, verification badges, seller pro status, and cumulative eco-impact metrics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "verifiedIdentity": { "type": "boolean", "description": "Google identity verified badge" },
+        "sellerPro": { "type": "boolean", "description": "Seller Pro subscription status" },
+        "responseBadge": { "type": "string", "description": "Seller responsiveness badge" },
+        "neighborhood": { "type": "string", "description": "User neighborhood area" },
+        "co2SavedKg": { "type": "number", "description": "Total kg CO2 saved" },
+        "waterSavedLiters": { "type": "number", "description": "Total liters of water conserved" },
+        "moneySavedUsd": { "type": "number", "description": "Total USD saved vs buying new" },
+        "dealsCompleted": { "type": "integer", "description": "Completed circular transactions" },
+        "ratingAvg": { "type": "number", "description": "Average two-way rating (0-5)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "verifiedIdentity", "sellerPro", "responseBadge", "neighborhood", "co2SavedKg", "waterSavedLiters", "moneySavedUsd", "dealsCompleted", "ratingAvg", "createdAt", "updatedAt"]
+    },
+    "WardrobeItem": {
+      "title": "WardrobeItem",
+      "description": "Owned item cataloged in the Wardrobe / Inventory Digitizer with wear count for cost-per-wear tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Item title" },
+        "category": { "type": "string", "enum": ["FASHION", "TECH", "FOOD_RESCUE", "FREECYCLE"] },
+        "brand": { "type": "string", "description": "Brand name" },
+        "color": { "type": "string", "description": "Primary color" },
+        "condition": { "type": "string", "enum": ["LIKE_NEW", "GENTLY_USED", "REFURBISHED_A", "FREE_SHARE", "SURPLUS_BAG"] },
+        "purchasePriceUsd": { "type": "number", "description": "Original purchase price" },
+        "wearCount": { "type": "integer", "description": "Number of wears or uses" },
+        "listedOnMarket": { "type": "boolean", "description": "Whether already listed for sale" },
+        "imageKey": { "type": "string", "description": "Optional sample drawable key" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "brand", "color", "condition", "purchasePriceUsd", "wearCount", "listedOnMarket", "imageKey", "createdAt", "updatedAt"]
+    },
+    "DropAlert": {
+      "title": "DropAlert",
+      "description": "Saved search / drop alert rule with budget and radius constraints.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "keyword": { "type": "string" },
+        "category": { "type": "string", "enum": ["ALL", "FASHION", "TECH", "FOOD_RESCUE", "FREECYCLE"] },
+        "maxBudgetUsd": { "type": "number" },
+        "radiusKm": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "keyword", "category", "maxBudgetUsd", "radiusKm", "active", "createdAt", "updatedAt"]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Marketplace listing across Circular Fashion, Refurbished Tech, Surplus Food Rescue, and Hyper-Local Freecycling.",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "sellerVerified": { "type": "boolean" },
+        "sellerPro": { "type": "boolean" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["FASHION", "TECH", "FOOD_RESCUE", "FREECYCLE"] },
+        "brand": { "type": "string" },
+        "color": { "type": "string" },
+        "condition": { "type": "string", "enum": ["LIKE_NEW", "GENTLY_USED", "REFURBISHED_A", "FREE_SHARE", "SURPLUS_BAG"] },
+        "priceUsd": { "type": "number" },
+        "originalRetailUsd": { "type": "number" },
+        "co2SavedKg": { "type": "number" },
+        "waterSavedLiters": { "type": "number" },
+        "neighborhood": { "type": "string" },
+        "distanceKm": { "type": "integer" },
+        "meetupSpot": { "type": "string" },
+        "imageKey": { "type": "string" },
+        "aiVerified": { "type": "boolean" },
+        "bumped": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESERVED", "SOLD"] },
+        "buyerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerId", "sellerName", "sellerVerified", "sellerPro", "title", "description", "category", "brand", "color", "condition", "priceUsd", "originalRetailUsd", "co2SavedKg", "waterSavedLiters", "neighborhood", "distanceKm", "meetupSpot", "imageKey", "aiVerified", "bumped", "status", "createdAt", "updatedAt"]
+    },
+    "EscrowOrder": {
+      "title": "EscrowOrder",
+      "description": "Protected escrow order with courier label or safe meetup verification.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "listingTitle": { "type": "string" },
+        "bundleCount": { "type": "integer" },
+        "buyerId": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "itemSubtotalUsd": { "type": "number" },
+        "buyerProtectionFeeUsd": { "type": "number" },
+        "shippingFeeUsd": { "type": "number" },
+        "totalPaidUsd": { "type": "number" },
+        "deliveryMethod": { "type": "string", "enum": ["COURIER_LABEL", "SAFE_MEETUP"] },
+        "fulfillmentInfo": { "type": "string" },
+        "escrowStatus": { "type": "string", "enum": ["HELD", "SHIPPED", "RELEASED", "DISPUTED"] },
+        "co2SavedKg": { "type": "number" },
+        "waterSavedLiters": { "type": "number" },
+        "retailSavingsUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "listingTitle", "bundleCount", "buyerId", "sellerId", "sellerName", "itemSubtotalUsd", "buyerProtectionFeeUsd", "shippingFeeUsd", "totalPaidUsd", "deliveryMethod", "fulfillmentInfo", "escrowStatus", "co2SavedKg", "waterSavedLiters", "retailSavingsUsd", "createdAt", "updatedAt"]
+    },
+    "SwapProposal": {
+      "title": "SwapProposal",
+      "description": "Direct cashless trade proposal between two users.",
+      "type": "object",
+      "properties": {
+        "proposerId": { "type": "string" },
+        "proposerName": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "targetListingId": { "type": "string" },
+        "targetTitle": { "type": "string" },
+        "offeredTitle": { "type": "string" },
+        "offeredCondition": { "type": "string", "enum": ["LIKE_NEW", "GENTLY_USED", "REFURBISHED_A", "FREE_SHARE", "SURPLUS_BAG"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "DECLINED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["proposerId", "proposerName", "recipientId", "targetListingId", "targetTitle", "offeredTitle", "offeredCondition", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, verification badges, and eco-impact totals isolated to owner."
+    },
+    "/users/{userId}/wardrobe/{itemId}": {
+      "schema": { "$ref": "#/entities/WardrobeItem" },
+      "description": "User's digitized wardrobe and inventory items with cost-per-wear tracking."
+    },
+    "/users/{userId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/DropAlert" },
+      "description": "User's saved searches and drop alerts."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Active and seller-owned circular marketplace listings."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/EscrowOrder" },
+      "description": "Escrow-protected checkout orders visible only to buyer and seller."
+    },
+    "/swaps/{swapId}": {
+      "schema": { "$ref": "#/entities/SwapProposal" },
+      "description": "Cashless swap proposals visible only to proposer and recipient."
+    }
+  }
+}

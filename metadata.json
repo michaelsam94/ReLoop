@@ -1,0 +1,6 @@
+{
+  "name": "ReLoop",
+  "description": "Circular second-hand marketplace and sustainable lifestyle app with 1-photo AI auto-listing, smart price estimation, visual thrift search, escrow protection, and eco-impact tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
