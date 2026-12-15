@@ -44,6 +44,9 @@ service cloud.firestore {
              data.moneySavedUsd is number && data.moneySavedUsd >= 0 && data.moneySavedUsd <= 1000000 &&
              data.dealsCompleted is int && data.dealsCompleted >= 0 && data.dealsCompleted <= 100000 &&
              data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
+             (!('subscriptionStatus' in data) || data.subscriptionStatus in ['NONE', 'ACTIVE', 'CANCELED']) &&
+             (!('subscriptionPriceUsd' in data) || (data.subscriptionPriceUsd is number && data.subscriptionPriceUsd >= 0 && data.subscriptionPriceUsd <= 100)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -92,6 +95,9 @@ service cloud.firestore {
              data.waterSavedLiters is number && data.waterSavedLiters >= 0 && data.waterSavedLiters <= 100000 &&
              data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80 &&
              data.distanceKm is int && data.distanceKm >= 0 && data.distanceKm <= 200 &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+             (!('swapRecipientId' in data) || (data.swapRecipientId is string && data.swapRecipientId.size() >= 1 && data.swapRecipientId.size() <= 128)) &&
              data.meetupSpot is string && data.meetupSpot.size() <= 120 &&
              data.imageKey is string && data.imageKey.size() <= 200 &&
              (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
@@ -116,7 +122,13 @@ service cloud.firestore {
              data.totalPaidUsd is number && data.totalPaidUsd >= 0 && data.totalPaidUsd <= 60000 &&
              data.deliveryMethod is string && data.deliveryMethod in ['COURIER_LABEL', 'SAFE_MEETUP'] &&
              data.fulfillmentInfo is string && data.fulfillmentInfo.size() >= 1 && data.fulfillmentInfo.size() <= 160 &&
-             data.escrowStatus is string && data.escrowStatus in ['HELD', 'SHIPPED', 'RELEASED', 'DISPUTED'] &&
+             data.escrowStatus is string && data.escrowStatus in ['HELD', 'SHIPPED', 'RELEASED', 'DISPUTED', 'REFUNDED'] &&
+             (!('paymentStatus' in data) || data.paymentStatus in ['AUTHORIZED', 'CAPTURED', 'VOIDED']) &&
+             (!('paymentBrand' in data) || (data.paymentBrand is string && data.paymentBrand.size() >= 1 && data.paymentBrand.size() <= 20)) &&
+             (!('paymentLast4' in data) || (data.paymentLast4 is string && data.paymentLast4.size() == 4)) &&
+             (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() >= 6 && data.trackingNumber.size() <= 20)) &&
+             (!('shipFrom' in data) || (data.shipFrom is string && data.shipFrom.size() >= 1 && data.shipFrom.size() <= 80)) &&
+             (!('shipTo' in data) || (data.shipTo is string && data.shipTo.size() >= 1 && data.shipTo.size() <= 80)) &&
              data.co2SavedKg is number && data.co2SavedKg >= 0 && data.co2SavedKg <= 10000 &&
              data.waterSavedLiters is number && data.waterSavedLiters >= 0 && data.waterSavedLiters <= 100000 &&
              data.retailSavingsUsd is number && data.retailSavingsUsd >= 0 && data.retailSavingsUsd <= 100000 &&
@@ -147,6 +159,7 @@ service cloud.firestore {
              isValidId(data.targetListingId) &&
              data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 120 &&
              data.offeredTitle is string && data.offeredTitle.size() >= 1 && data.offeredTitle.size() <= 120 &&
+             (!('offeredListingId' in data) || isValidId(data.offeredListingId)) &&
              data.offeredCondition is string && isValidCondition(data.offeredCondition) &&
              data.status is string && data.status in ['PENDING', 'ACCEPTED', 'DECLINED', 'CANCELLED'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -168,7 +181,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'displayName', 'verifiedIdentity', 'sellerPro',
                          'responseBadge', 'neighborhood', 'co2SavedKg', 'waterSavedLiters',
-                         'moneySavedUsd', 'dealsCompleted', 'ratingAvg', 'createdAt', 'updatedAt'
+                         'moneySavedUsd', 'dealsCompleted', 'ratingAvg', 'subscriptionStatus',
+                         'subscriptionPriceUsd', 'fcmToken', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming());
 
@@ -180,7 +194,8 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'sellerPro', 'neighborhood', 'co2SavedKg',
-                         'waterSavedLiters', 'moneySavedUsd', 'dealsCompleted', 'updatedAt'
+                         'waterSavedLiters', 'moneySavedUsd', 'dealsCompleted',
+                         'subscriptionStatus', 'subscriptionPriceUsd', 'fcmToken', 'updatedAt'
                        ]);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -257,7 +272,8 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(listingId) && (
         existing().status == 'ACTIVE' ||
         existing().sellerId == request.auth.uid ||
-        ('buyerId' in existing() && existing().buyerId == request.auth.uid)
+        ('buyerId' in existing() && existing().buyerId == request.auth.uid) ||
+        ('swapRecipientId' in existing() && existing().swapRecipientId == request.auth.uid)
       );
 
       allow list: if isSignedIn() && (
@@ -281,7 +297,7 @@ service cloud.firestore {
                          'sellerId', 'sellerName', 'sellerVerified', 'sellerPro',
                          'title', 'description', 'category', 'brand', 'color', 'condition',
                          'priceUsd', 'originalRetailUsd', 'co2SavedKg', 'waterSavedLiters',
-                         'neighborhood', 'distanceKm', 'meetupSpot', 'imageKey', 'imageUrl',
+                         'neighborhood', 'distanceKm', 'latitude', 'longitude', 'meetupSpot', 'imageKey', 'imageUrl',
                          'aiVerified', 'bumped', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidListing(incoming());
@@ -314,6 +330,41 @@ service cloud.firestore {
                           incoming().buyerId == existing().buyerId &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'status', 'updatedAt'
+                          ])) ||
+                         // Action 4: Seller holds their own listing for a swap
+                         (existing().sellerId == request.auth.uid &&
+                          existing().status == 'ACTIVE' &&
+                          incoming().status == 'RESERVED' &&
+                          incoming().swapRecipientId is string &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'swapRecipientId', 'updatedAt'
+                          ])) ||
+                         // Action 5: Seller or swap recipient returns a swap hold to the market
+                         (existing().status == 'RESERVED' &&
+                          'swapRecipientId' in existing() &&
+                          (existing().sellerId == request.auth.uid || existing().swapRecipientId == request.auth.uid) &&
+                          incoming().status == 'ACTIVE' &&
+                          !('swapRecipientId' in incoming()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'swapRecipientId', 'updatedAt'
+                          ])) ||
+                         // Action 6: Swap recipient marks the offered listing sold
+                         (existing().status == 'RESERVED' &&
+                          'swapRecipientId' in existing() &&
+                          existing().swapRecipientId == request.auth.uid &&
+                          incoming().status == 'SOLD' &&
+                          incoming().swapRecipientId == existing().swapRecipientId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'updatedAt'
+                          ])) ||
+                         // Action 7: Seller refunds a reserved escrow listing back to the market
+                         (existing().sellerId == request.auth.uid &&
+                          existing().status == 'RESERVED' &&
+                          'buyerId' in existing() &&
+                          incoming().status == 'ACTIVE' &&
+                          !('buyerId' in incoming()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'buyerId', 'updatedAt'
                           ]))
                        );
 
@@ -349,14 +400,17 @@ service cloud.firestore {
                          'listingId', 'listingIds', 'listingTitle', 'bundleCount', 'buyerId', 'sellerId',
                          'sellerName', 'itemSubtotalUsd', 'buyerProtectionFeeUsd', 'shippingFeeUsd',
                          'totalPaidUsd', 'deliveryMethod', 'fulfillmentInfo', 'escrowStatus',
-                         'co2SavedKg', 'waterSavedLiters', 'retailSavingsUsd', 'createdAt', 'updatedAt'
+                         'co2SavedKg', 'waterSavedLiters', 'retailSavingsUsd',
+                         'paymentStatus', 'paymentBrand', 'paymentLast4',
+                         'trackingNumber', 'shipFrom', 'shipTo',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidOrder(incoming()) &&
                        exists(/databases/$(database)/documents/listings/$(incoming().listingId));
 
       allow update: if isSignedIn() &&
                        isValidId(orderId) &&
-                       !(existing().escrowStatus in ['RELEASED', 'DISPUTED']) &&
+                       !(existing().escrowStatus in ['RELEASED', 'REFUNDED']) &&
                        incoming().buyerId == existing().buyerId &&
                        incoming().sellerId == existing().sellerId &&
                        incoming().listingId == existing().listingId &&
@@ -374,7 +428,21 @@ service cloud.firestore {
                           (existing().escrowStatus == 'HELD' || existing().escrowStatus == 'SHIPPED') &&
                           (incoming().escrowStatus == 'RELEASED' || incoming().escrowStatus == 'DISPUTED') &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'escrowStatus', 'updatedAt'
+                            'escrowStatus', 'paymentStatus', 'updatedAt'
+                          ])) ||
+                         // Action 3: Buyer withdraws a dispute and releases the hold
+                         (existing().buyerId == request.auth.uid &&
+                          existing().escrowStatus == 'DISPUTED' &&
+                          incoming().escrowStatus == 'RELEASED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'escrowStatus', 'paymentStatus', 'updatedAt'
+                          ])) ||
+                         // Action 4: Seller refunds a disputed order
+                         (existing().sellerId == request.auth.uid &&
+                          existing().escrowStatus == 'DISPUTED' &&
+                          incoming().escrowStatus == 'REFUNDED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'escrowStatus', 'paymentStatus', 'updatedAt'
                           ]))
                        );
 
@@ -404,7 +472,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'proposerId', 'proposerName', 'recipientId', 'targetListingId',
-                         'targetTitle', 'offeredTitle', 'offeredCondition', 'status',
+                         'targetTitle', 'offeredTitle', 'offeredListingId', 'offeredCondition', 'status',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidSwap(incoming()) &&

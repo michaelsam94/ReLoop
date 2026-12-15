@@ -33,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Listing
 import com.example.data.model.ListingStatus
+import com.example.data.SELLER_PRO_MONTHLY_USD
 import com.example.data.formatRatingLabel
 import com.example.data.model.DealRating
 import com.example.data.model.UiState
@@ -61,6 +61,7 @@ fun ProfileScreen(
     ratingsState: UiState<List<DealRating>>,
     isBusy: Boolean,
     onSaveProfile: (displayName: String, neighborhood: String, sellerPro: Boolean) -> Unit,
+    onSetSellerPro: (Boolean) -> Unit,
     onToggleBump: (Listing) -> Unit,
     onDeleteListing: (String) -> Unit,
     onSignOut: () -> Unit,
@@ -69,13 +70,10 @@ fun ProfileScreen(
     val profile = (profileState as? UiState.Success)?.data
     var displayName by remember { mutableStateOf(profile?.displayName ?: "") }
     var neighborhood by remember { mutableStateOf(profile?.neighborhood ?: "Mission District") }
-    var sellerPro by remember { mutableStateOf(profile?.sellerPro ?: false) }
-
     LaunchedEffect(profile) {
         if (profile != null) {
             displayName = profile.displayName
             neighborhood = profile.neighborhood
-            sellerPro = profile.sellerPro
         }
     }
 
@@ -230,23 +228,32 @@ fun ProfileScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
-                                        Text("Seller Pro Tier", style = MaterialTheme.typography.titleSmall)
+                                        Text("Seller Pro · $${SELLER_PRO_MONTHLY_USD}", style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            text = "Bulk tools, pricing analytics & priority search",
+                                            text = when (profile?.subscriptionStatus) {
+                                                "ACTIVE" -> "Active at $${profile.subscriptionPriceUsd} per month"
+                                                "CANCELED" -> "Canceled. Subscribe again to restore the tools."
+                                                else -> "Bulk tools, pricing analytics, and priority search"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                Switch(
-                                    checked = sellerPro,
-                                    onCheckedChange = { sellerPro = it }
-                                )
+                                if (profile?.subscriptionStatus == "ACTIVE") {
+                                    OutlinedButton(onClick = { onSetSellerPro(false) }, enabled = !isBusy) {
+                                        Text("Cancel")
+                                    }
+                                } else {
+                                    Button(onClick = { onSetSellerPro(true) }, enabled = !isBusy) {
+                                        Text("Subscribe")
+                                    }
+                                }
                             }
                         }
 
                         Button(
-                            onClick = { onSaveProfile(displayName, neighborhood, sellerPro) },
+                            onClick = { onSaveProfile(displayName, neighborhood, profile?.sellerPro == true) },
                             enabled = !isBusy && displayName.isNotBlank() && neighborhood.isNotBlank(),
                             modifier = Modifier
                                 .fillMaxWidth()

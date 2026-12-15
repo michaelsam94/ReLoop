@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -77,9 +78,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.CardHold
+import com.example.data.buildCourierLabel
+import com.example.data.cardHoldFromInput
+import com.example.data.formatDistanceLabel
 import com.example.data.listingMatchesAlert
 import com.example.data.model.AiTaskState
 import com.example.data.model.DeliveryMethod
@@ -111,15 +117,19 @@ fun DiscoverScreen(
     currentUserId: String,
     listingsState: UiState<List<Listing>>,
     wardrobeState: UiState<List<WardrobeItem>>,
+    myListingsState: UiState<List<Listing>>,
     alertsState: UiState<List<DropAlert>>,
     visualSearchState: AiTaskState<VisualSearchResult>,
+    buyerNeighborhood: String,
+    viewerLat: Double?,
+    viewerLng: Double?,
     isBusy: Boolean,
     onRunVisualSearch: (Bitmap) -> Unit,
     onClearVisualSearch: () -> Unit,
     onNavigateToSell: () -> Unit,
     onNavigateToAlerts: () -> Unit,
-    onPlaceEscrowOrder: (Listing, List<Listing>, DeliveryMethod, String, () -> Unit) -> Unit,
-    onProposeSwap: (Listing, String, ItemCondition, () -> Unit) -> Unit,
+    onPlaceEscrowOrder: (Listing, List<Listing>, DeliveryMethod, String, CardHold?, String, String, () -> Unit) -> Unit,
+    onProposeSwap: (Listing, Listing, () -> Unit) -> Unit,
     onToggleBump: (Listing) -> Unit,
     onMarkSold: (String) -> Unit,
     onDeleteListing: (String) -> Unit,
@@ -145,7 +155,7 @@ fun DiscoverScreen(
     val alerts = (alertsState as? UiState.Success)?.data.orEmpty()
     val matchedAlertIds = remember(allListings, alerts) {
         allListings.filter { listing ->
-            alerts.any { alert -> listingMatchesAlert(listing, alert) }
+            alerts.any { alert -> listingMatchesAlert(listing, alert, viewerLat, viewerLng) }
         }.map { it.id }.toSet()
     }
 
@@ -451,6 +461,7 @@ fun DiscoverScreen(
                                 listing = listing,
                                 isMatchedByAlert = listing.id in matchedAlertIds,
                                 isOwnListing = listing.sellerId == currentUserId,
+                                distanceLabel = formatDistanceLabel(listing, viewerLat, viewerLng),
                                 onClick = { selectedListing = listing }
                             )
                         }
@@ -542,21 +553,23 @@ fun DiscoverScreen(
         val sellerOtherItems = remember(allListings, activeDetail) {
             allListings.filter { it.sellerId == activeDetail.sellerId && it.id != activeDetail.id }
         }
-        val myWardrobe = (wardrobeState as? UiState.Success)?.data.orEmpty()
+        val myListings = (myListingsState as? UiState.Success)?.data.orEmpty()
+            .filter { it.sellerId == currentUserId && it.status == "ACTIVE" && it.id != activeDetail.id }
         ListingDetailSheet(
             listing = activeDetail,
             sellerBundleCandidates = sellerOtherItems,
-            myWardrobe = myWardrobe,
+            myListings = myListings,
+            buyerNeighborhood = buyerNeighborhood,
             isOwnListing = activeDetail.sellerId == currentUserId,
             isBusy = isBusy,
             onDismiss = { selectedListing = null },
-            onPlaceEscrowOrder = { bundled, method, info ->
-                onPlaceEscrowOrder(activeDetail, bundled, method, info) {
+            onPlaceEscrowOrder = { bundled, method, info, payment, shipFrom, shipTo ->
+                onPlaceEscrowOrder(activeDetail, bundled, method, info, payment, shipFrom, shipTo) {
                     selectedListing = null
                 }
             },
-            onProposeSwap = { offerTitle, offerCondition ->
-                onProposeSwap(activeDetail, offerTitle, offerCondition) {
+            onProposeSwap = { offered ->
+                onProposeSwap(activeDetail, offered) {
                     selectedListing = null
                 }
             },
@@ -670,6 +683,7 @@ private fun ListingCard(
     listing: Listing,
     isMatchedByAlert: Boolean,
     isOwnListing: Boolean,
+    distanceLabel: String,
     onClick: () -> Unit
 ) {
     val category = MarketplaceCategory.fromRaw(listing.category)
@@ -791,7 +805,7 @@ private fun ListingCard(
                 ) {
                     ConditionBadge(condition = condition)
                     Text(
-                        text = "${listing.neighborhood} • ${listing.distanceKm} km",
+                        text = distanceLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -853,12 +867,13 @@ private fun ListingCard(
 private fun ListingDetailSheet(
     listing: Listing,
     sellerBundleCandidates: List<Listing>,
-    myWardrobe: List<WardrobeItem>,
+    myListings: List<Listing>,
+    buyerNeighborhood: String,
     isOwnListing: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onPlaceEscrowOrder: (List<Listing>, DeliveryMethod, String) -> Unit,
-    onProposeSwap: (String, ItemCondition) -> Unit,
+    onPlaceEscrowOrder: (List<Listing>, DeliveryMethod, String, CardHold?, String, String) -> Unit,
+    onProposeSwap: (Listing) -> Unit,
     onToggleBump: () -> Unit,
     onMarkSold: () -> Unit,
     onDelete: () -> Unit
@@ -869,9 +884,21 @@ private fun ListingDetailSheet(
     var deliveryMethod by remember { mutableStateOf(DeliveryMethod.COURIER_LABEL) }
     var selectedMeetupSpot by remember { mutableStateOf(listing.meetupSpot.ifBlank { SAFE_MEETUP_SPOTS.first() }) }
     var showSwapForm by remember { mutableStateOf(false) }
-    var swapOfferTitle by remember { mutableStateOf(myWardrobe.firstOrNull()?.title.orEmpty()) }
-    var swapOfferCondition by remember { mutableStateOf(ItemCondition.GENTLY_USED) }
+    var selectedOfferId by remember(myListings) { mutableStateOf(myListings.firstOrNull()?.id.orEmpty()) }
     var previewEscrow by remember { mutableStateOf(false) }
+    var cardNumber by remember { mutableStateOf("") }
+    var cardExpiry by remember { mutableStateOf("") }
+    var cardCvc by remember { mutableStateOf("") }
+    val cardClock = remember {
+        java.util.Calendar.getInstance()
+    }
+    val cardHold = cardHoldFromInput(
+        cardNumber,
+        cardExpiry,
+        cardCvc,
+        cardClock.get(java.util.Calendar.YEAR),
+        cardClock.get(java.util.Calendar.MONTH) + 1
+    )
 
     val bundledItems = remember(sellerBundleCandidates, selectedBundleIds) {
         sellerBundleCandidates.filter { it.id in selectedBundleIds }
@@ -886,8 +913,8 @@ private fun ListingDetailSheet(
         deliveryMethod.baseFeeUsd
     }
     val totalUsd = ((itemSubtotal + protectionFee + shippingFee) * 100.0).roundToInt() / 100.0
-    val generatedCourierCode = remember(listing.id) {
-        "RELOOP-${listing.id.takeLast(5).uppercase(Locale.US)}-ECO"
+    val courierLabel = remember(listing.id, listing.neighborhood, buyerNeighborhood) {
+        buildCourierLabel(listing.id, listing.neighborhood, buyerNeighborhood)
     }
 
     ModalBottomSheet(
@@ -1095,12 +1122,18 @@ private fun ListingDetailSheet(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.small
                     ) {
-                        Text(
-                            text = "Auto-generated Courier Label: $generatedCourierCode (no personal address exposed)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = "Courier label ${courierLabel.trackingNumber}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "From ${courierLabel.shipFrom} to ${courierLabel.shipTo}. Neighborhoods only.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -1137,6 +1170,41 @@ private fun ListingDetailSheet(
                     }
                 }
 
+                if (totalUsd > 0.0 && !isOwnListing) {
+                    OutlinedTextField(
+                        value = cardNumber,
+                        onValueChange = { cardNumber = it.filter { ch -> ch.isDigit() || ch == ' ' }.take(23) },
+                        label = { Text("Card number") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cardExpiry,
+                            onValueChange = { cardExpiry = it.filter { ch -> ch.isDigit() || ch == '/' }.take(5) },
+                            label = { Text("MM/YY") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = cardCvc,
+                            onValueChange = { cardCvc = it.filter { ch -> ch.isDigit() }.take(4) },
+                            label = { Text("CVC") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        text = cardHold?.let { "${it.brand} •••• ${it.last4} authorized into escrow." }
+                            ?: "Enter a valid card. Only the brand and last four digits are saved.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 if (!isOwnListing) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1145,13 +1213,20 @@ private fun ListingDetailSheet(
                         Button(
                             onClick = {
                                 val info = if (deliveryMethod == DeliveryMethod.COURIER_LABEL) {
-                                    generatedCourierCode
+                                    courierLabel.trackingNumber
                                 } else {
                                     selectedMeetupSpot
                                 }
-                                onPlaceEscrowOrder(bundledItems, deliveryMethod, info)
+                                onPlaceEscrowOrder(
+                                    bundledItems,
+                                    deliveryMethod,
+                                    info,
+                                    if (totalUsd > 0.0) cardHold else null,
+                                    if (deliveryMethod == DeliveryMethod.COURIER_LABEL) courierLabel.shipFrom else "",
+                                    if (deliveryMethod == DeliveryMethod.COURIER_LABEL) courierLabel.shipTo else ""
+                                )
                             },
-                            enabled = !isBusy,
+                            enabled = !isBusy && (totalUsd <= 0.0 || cardHold != null),
                             modifier = Modifier
                                 .weight(1.3f)
                                 .height(50.dp)
@@ -1192,36 +1267,30 @@ private fun ListingDetailSheet(
                                 text = "Propose Cashless Swap",
                                 style = MaterialTheme.typography.titleSmall
                             )
-                            if (myWardrobe.isNotEmpty()) {
+                            if (myListings.isEmpty()) {
+                                Text(
+                                    text = "List one of your items before proposing a swap.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    myWardrobe.take(5).forEach { wItem ->
-                                        AssistChip(
-                                            onClick = {
-                                                swapOfferTitle = wItem.title
-                                                swapOfferCondition = ItemCondition.fromRaw(wItem.condition)
-                                            },
-                                            label = { Text(wItem.title) }
+                                    myListings.take(8).forEach { offer ->
+                                        FilterChip(
+                                            selected = selectedOfferId == offer.id,
+                                            onClick = { selectedOfferId = offer.id },
+                                            label = { Text(offer.title) }
                                         )
                                     }
                                 }
                             }
-                            OutlinedTextField(
-                                value = swapOfferTitle,
-                                onValueChange = { swapOfferTitle = it },
-                                label = { Text("Item you are offering to trade") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
                             Button(
                                 onClick = {
-                                    if (swapOfferTitle.isNotBlank()) {
-                                        onProposeSwap(swapOfferTitle, swapOfferCondition)
-                                    }
+                                    myListings.firstOrNull { it.id == selectedOfferId }?.let(onProposeSwap)
                                 },
-                                enabled = !isBusy && swapOfferTitle.isNotBlank(),
+                                enabled = !isBusy && myListings.any { it.id == selectedOfferId },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Send Cashless Swap Offer")

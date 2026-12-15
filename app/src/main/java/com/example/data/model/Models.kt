@@ -62,7 +62,8 @@ enum class EscrowStatus(val label: String) {
     HELD("Escrow Held"),
     SHIPPED("In Transit / Ready"),
     RELEASED("Funds Released"),
-    DISPUTED("Under Review");
+    DISPUTED("Under Review"),
+    REFUNDED("Refunded");
 
     companion object {
         fun fromRaw(raw: String?): EscrowStatus =
@@ -97,6 +98,9 @@ data class UserProfile(
     val moneySavedUsd: Double = 0.0,
     val dealsCompleted: Long = 0L,
     val ratingAvg: Double = 5.0,
+    val subscriptionStatus: String = "NONE",
+    val subscriptionPriceUsd: Double = 0.0,
+    val fcmToken: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -157,6 +161,9 @@ data class Listing(
     val waterSavedLiters: Double = 0.0,
     val neighborhood: String = "Mission District",
     val distanceKm: Long = 2L,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val swapRecipientId: String = "",
     val meetupSpot: String = "Public Library Safe-Exchange Locker",
     val imageKey: String = "",
     val imageUrl: String = "",
@@ -189,6 +196,12 @@ data class EscrowOrder(
     val co2SavedKg: Double = 0.0,
     val waterSavedLiters: Double = 0.0,
     val retailSavingsUsd: Double = 0.0,
+    val paymentStatus: String = "",
+    val paymentBrand: String = "",
+    val paymentLast4: String = "",
+    val trackingNumber: String = "",
+    val shipFrom: String = "",
+    val shipTo: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -203,6 +216,7 @@ data class SwapProposal(
     val targetListingId: String = "",
     val targetTitle: String = "",
     val offeredTitle: String = "",
+    val offeredListingId: String = "",
     val offeredCondition: String = ItemCondition.GENTLY_USED.name,
     val status: String = SwapStatus.PENDING.name,
     @ServerTimestamp val createdAt: Timestamp? = null,

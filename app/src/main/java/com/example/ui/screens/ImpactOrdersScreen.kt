@@ -95,6 +95,8 @@ fun ImpactOrdersScreen(
     swapsState: UiState<List<SwapProposal>>,
     alertsState: UiState<List<DropAlert>>,
     ratingsState: UiState<List<DealRating>>,
+    viewerLat: Double?,
+    viewerLng: Double?,
     isBusy: Boolean,
     onMarkShipped: (String, String) -> Unit,
     onConfirmEscrow: (EscrowOrder, EscrowStatus) -> Unit,
@@ -250,6 +252,9 @@ fun ImpactOrdersScreen(
                                         onDispute = {
                                             onConfirmEscrow(order, EscrowStatus.DISPUTED)
                                         },
+                                        onRefund = {
+                                            onConfirmEscrow(order, EscrowStatus.REFUNDED)
+                                        },
                                         onRate = { stars -> onRateSeller(order, stars) }
                                     )
                                 }
@@ -290,7 +295,7 @@ fun ImpactOrdersScreen(
                     } else {
                         items(alerts, key = { it.id }) { alert ->
                             val matchCount = activeListings.count { listing ->
-                                listingMatchesAlert(listing, alert)
+                                listingMatchesAlert(listing, alert, viewerLat, viewerLng)
                             }
                             DropAlertCard(
                                 alert = alert,
@@ -537,6 +542,7 @@ private fun EscrowOrderCard(
     onMarkShipped: () -> Unit,
     onRelease: () -> Unit,
     onDispute: () -> Unit,
+    onRefund: () -> Unit,
     onRate: (Int) -> Unit
 ) {
     val status = EscrowStatus.fromRaw(order.escrowStatus)
@@ -574,10 +580,24 @@ private fun EscrowOrderCard(
             }
             Text(order.listingTitle, style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "${delivery.label}: ${order.fulfillmentInfo}",
+                text = "${delivery.label}: ${order.trackingNumber.ifBlank { order.fulfillmentInfo }}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (order.shipFrom.isNotBlank() || order.shipTo.isNotBlank()) {
+                Text(
+                    text = "Label from ${order.shipFrom.ifBlank { "seller" }} to ${order.shipTo.ifBlank { "buyer" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (order.paymentStatus.isNotBlank()) {
+                Text(
+                    text = "${order.paymentBrand} •••• ${order.paymentLast4} · ${order.paymentStatus}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             if (!isBuyer && status == EscrowStatus.HELD) {
                 Button(onClick = onMarkShipped, modifier = Modifier.fillMaxWidth()) {
@@ -601,6 +621,18 @@ private fun EscrowOrderCard(
                         modifier = Modifier.weight(0.7f)
                     ) {
                         Text("Dispute")
+                    }
+                }
+            }
+
+            if (status == EscrowStatus.DISPUTED) {
+                if (isBuyer) {
+                    Button(onClick = onRelease, modifier = Modifier.fillMaxWidth()) {
+                        Text("Withdraw dispute and release")
+                    }
+                } else {
+                    Button(onClick = onRefund, modifier = Modifier.fillMaxWidth()) {
+                        Text("Refund buyer and return items")
                     }
                 }
             }
@@ -686,7 +718,11 @@ private fun SwapCard(
                 Text(status.label, style = MaterialTheme.typography.labelSmall)
             }
             Text(
-                text = "Trade \"${swap.offeredTitle}\" for \"${swap.targetTitle}\"",
+                text = if (swap.offeredListingId.isBlank()) {
+                    "Trade \"${swap.offeredTitle}\" for \"${swap.targetTitle}\""
+                } else {
+                    "Trade listing \"${swap.offeredTitle}\" for \"${swap.targetTitle}\""
+                },
                 style = MaterialTheme.typography.titleSmall
             )
             if (status == SwapStatus.PENDING) {

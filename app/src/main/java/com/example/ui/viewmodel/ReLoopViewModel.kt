@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.ReLoopAiRepository
+import com.example.data.CardHold
 import com.example.data.compressListingJpeg
 import com.example.data.model.AiListingDraft
 import com.example.data.model.AiTaskState
@@ -119,6 +120,14 @@ class ReLoopViewModel(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private var viewerLat: Double? = null
+    private var viewerLng: Double? = null
+
+    fun updateViewerLocation(latitude: Double, longitude: Double) {
+        viewerLat = latitude
+        viewerLng = longitude
+    }
 
     init {
         viewModelScope.launch {
@@ -252,7 +261,9 @@ class ReLoopViewModel(
                 aiVerified = aiVerified,
                 bumped = bumped,
                 imageJpeg = imageJpeg,
-                existingImageUrl = existingImageUrl
+                existingImageUrl = existingImageUrl,
+                latitude = viewerLat,
+                longitude = viewerLng
             ).onSuccess {
                 if (wardrobeItemId.isNotBlank()) {
                     repository.markWardrobeItemListed(wardrobeItemId, true)
@@ -302,11 +313,22 @@ class ReLoopViewModel(
         bundledItems: List<Listing>,
         deliveryMethod: DeliveryMethod,
         fulfillmentInfo: String,
+        payment: CardHold?,
+        shipFrom: String,
+        shipTo: String,
         onComplete: () -> Unit
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            repository.createEscrowOrder(listing, bundledItems, deliveryMethod, fulfillmentInfo)
+            repository.createEscrowOrder(
+                listing,
+                bundledItems,
+                deliveryMethod,
+                fulfillmentInfo,
+                payment,
+                shipFrom,
+                shipTo
+            )
                 .onSuccess {
                     _feedbackBanner.value = "Funds safely held in Escrow until delivery confirmation."
                     onComplete()
@@ -330,10 +352,10 @@ class ReLoopViewModel(
         viewModelScope.launch {
             repository.updateEscrowOutcome(order, status)
                 .onSuccess {
-                    _feedbackBanner.value = if (status == EscrowStatus.RELEASED) {
-                        "Escrow released & eco-impact credited to your profile!"
-                    } else {
-                        "Dispute opened; funds remain frozen in Escrow."
+                    _feedbackBanner.value = when (status) {
+                        EscrowStatus.RELEASED -> "Escrow released and the card hold was captured."
+                        EscrowStatus.REFUNDED -> "Refund recorded. The items are back on the market."
+                        else -> "Dispute opened. Items stay reserved until the seller refunds or you release the hold."
                     }
                 }
                 .onFailure { err -> _feedbackBanner.value = err.localizedMessage ?: "Failed to update escrow." }
@@ -342,15 +364,14 @@ class ReLoopViewModel(
 
     fun proposeSwap(
         targetListing: Listing,
-        offeredTitle: String,
-        offeredCondition: ItemCondition,
+        offeredListing: Listing,
         onComplete: () -> Unit
     ) {
         val profile = (profileState.value as? UiState.Success)?.data
         val proposerName = profile?.displayName ?: firebaseUser.displayName ?: "Circular Member"
         viewModelScope.launch {
             _isBusy.value = true
-            repository.createSwapProposal(proposerName, targetListing, offeredTitle, offeredCondition)
+            repository.createSwapProposal(proposerName, targetListing, offeredListing)
                 .onSuccess {
                     _feedbackBanner.value = "Swap proposal sent!"
                     onComplete()
@@ -458,6 +479,28 @@ class ReLoopViewModel(
         viewModelScope.launch {
             repository.deleteDropAlert(alertId)
                 .onFailure { err -> _feedbackBanner.value = err.localizedMessage ?: "Could not remove alert." }
+        }
+    }
+
+    fun updateSellerPro(active: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.updateSellerPro(active)
+                .onSuccess {
+                    _feedbackBanner.value = if (active) {
+                        "Seller Pro is active at \$9.99 per month."
+                    } else {
+                        "Seller Pro billing canceled."
+                    }
+                }
+                .onFailure { err -> _feedbackBanner.value = err.localizedMessage ?: "Could not update Seller Pro." }
+            _isBusy.value = false
+        }
+    }
+
+    fun savePushToken(token: String) {
+        viewModelScope.launch {
+            repository.saveFcmToken(token)
         }
     }
 

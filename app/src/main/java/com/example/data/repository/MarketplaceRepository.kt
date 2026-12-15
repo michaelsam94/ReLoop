@@ -2,6 +2,8 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.data.CardHold
+import com.example.data.SELLER_PRO_MONTHLY_USD
 import com.example.data.orderListingIds
 import com.example.data.ratingDocumentId
 import com.example.data.model.DealRating
@@ -174,6 +176,54 @@ class MarketplaceRepository(
                         "displayName" to cleanName,
                         "neighborhood" to cleanNeighborhood,
                         "sellerPro" to sellerPro,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSellerPro(active: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val authUid = requireUserId()
+            db.collection("users").document(authUid)
+                .update(
+                    mapOf(
+                        "sellerPro" to active,
+                        "subscriptionStatus" to if (active) "ACTIVE" else "CANCELED",
+                        "subscriptionPriceUsd" to if (active) SELLER_PRO_MONTHLY_USD else 0.0,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveFcmToken(token: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+        val path = "users/${uid ?: "unauthenticated"}"
+        return try {
+            val authUid = requireUserId()
+            val clean = token.trim().take(512)
+            require(clean.isNotEmpty()) { "Notification token is empty." }
+            db.collection("users").document(authUid)
+                .update(
+                    mapOf(
+                        "fcmToken" to clean,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -432,7 +482,9 @@ class MarketplaceRepository(
         aiVerified: Boolean,
         bumped: Boolean,
         imageJpeg: ByteArray? = null,
-        existingImageUrl: String = ""
+        existingImageUrl: String = "",
+        latitude: Double? = null,
+        longitude: Double? = null
     ): Result<String> {
         var path = "listings"
         return try {
@@ -468,7 +520,13 @@ class MarketplaceRepository(
                 put("co2SavedKg", co2SavedKg.coerceIn(0.0, 10000.0))
                 put("waterSavedLiters", waterSavedLiters.coerceIn(0.0, 100000.0))
                 put("neighborhood", neighborhood.trim().ifBlank { "Mission District" }.take(80))
-                put("distanceKm", 2L)
+                if (latitude != null && longitude != null) {
+                    put("latitude", latitude)
+                    put("longitude", longitude)
+                    put("distanceKm", 200L)
+                } else {
+                    put("distanceKm", 2L)
+                }
                 put("meetupSpot", meetupSpot.trim().take(120))
                 put("imageKey", imageKey.take(200))
                 if (imageUrl != null) put("imageUrl", imageUrl)
@@ -572,7 +630,10 @@ class MarketplaceRepository(
         listing: Listing,
         bundledItems: List<Listing>,
         deliveryMethod: DeliveryMethod,
-        fulfillmentInfo: String
+        fulfillmentInfo: String,
+        payment: CardHold? = null,
+        shipFrom: String = "",
+        shipTo: String = ""
     ): Result<Unit> {
         var path = "orders"
         return try {
@@ -624,7 +685,17 @@ class MarketplaceRepository(
                 "retailSavingsUsd" to totalSavings,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            )
+            ).toMutableMap()
+            if (payment != null) {
+                orderPayload["paymentStatus"] = "AUTHORIZED"
+                orderPayload["paymentBrand"] = payment.brand.take(20)
+                orderPayload["paymentLast4"] = payment.last4
+            }
+            if (deliveryMethod == DeliveryMethod.COURIER_LABEL) {
+                orderPayload["trackingNumber"] = fulfillmentInfo.trim().take(20)
+                if (shipFrom.isNotBlank()) orderPayload["shipFrom"] = shipFrom.trim().take(80)
+                if (shipTo.isNotBlank()) orderPayload["shipTo"] = shipTo.trim().take(80)
+            }
             orderRef.set(orderPayload).await()
 
             allItems.forEach { item ->
@@ -675,17 +746,55 @@ class MarketplaceRepository(
         return try {
             val uid = requireUserId()
             require(order.id.isNotBlank()) { "Order ID required." }
-            require(newStatus == EscrowStatus.RELEASED || newStatus == EscrowStatus.DISPUTED) {
-                "Invalid buyer outcome."
+            require(
+                newStatus == EscrowStatus.RELEASED ||
+                    newStatus == EscrowStatus.DISPUTED ||
+                    newStatus == EscrowStatus.REFUNDED
+            ) {
+                "Invalid escrow outcome."
+            }
+            val orderUpdate = mutableMapOf<String, Any>(
+                "escrowStatus" to newStatus.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (order.paymentStatus == "AUTHORIZED" && newStatus == EscrowStatus.RELEASED) {
+                orderUpdate["paymentStatus"] = "CAPTURED"
+            }
+            if (order.paymentStatus == "AUTHORIZED" && newStatus == EscrowStatus.REFUNDED) {
+                orderUpdate["paymentStatus"] = "VOIDED"
             }
             db.collection("orders").document(order.id)
-                .update(
-                    mapOf(
-                        "escrowStatus" to newStatus.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                .update(orderUpdate)
                 .await()
+
+            if (newStatus == EscrowStatus.REFUNDED) {
+                val stillReserved = mutableListOf<String>()
+                orderListingIds(order).forEach { listingId ->
+                    try {
+                        db.collection("listings").document(listingId)
+                            .update(
+                                mapOf(
+                                    "status" to ListingStatus.ACTIVE.name,
+                                    "buyerId" to FieldValue.delete(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            .await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        stillReserved += listingId
+                    }
+                }
+                if (stillReserved.isNotEmpty()) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Refund recorded, but these items could not be returned to the market: ${stillReserved.joinToString()}"
+                        )
+                    )
+                }
+                return Result.success(Unit)
+            }
 
             if (newStatus == EscrowStatus.RELEASED) {
                 val unsold = mutableListOf<String>()
@@ -759,16 +868,27 @@ class MarketplaceRepository(
     suspend fun createSwapProposal(
         proposerName: String,
         targetListing: Listing,
-        offeredTitle: String,
-        offeredCondition: ItemCondition
+        offeredListing: Listing
     ): Result<Unit> {
         var path = "swaps"
         return try {
             val uid = requireUserId()
             require(targetListing.id.isNotBlank()) { "Listing ID required." }
             require(targetListing.sellerId != uid) { "Cannot propose a swap on your own item." }
-            val cleanOffer = offeredTitle.trim().take(120)
-            require(cleanOffer.isNotEmpty()) { "Offered item title is required." }
+            require(offeredListing.sellerId == uid) { "Offer one of your own active listings." }
+            require(offeredListing.status == ListingStatus.ACTIVE.name) { "The offered listing is not active." }
+            require(offeredListing.id.isNotBlank() && offeredListing.id != targetListing.id) {
+                "Choose a different listing to offer."
+            }
+
+            val offeredRef = db.collection("listings").document(offeredListing.id)
+            offeredRef.update(
+                mapOf(
+                    "status" to ListingStatus.RESERVED.name,
+                    "swapRecipientId" to targetListing.sellerId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
 
             val docRef = db.collection("swaps").document()
             path = docRef.path
@@ -778,13 +898,20 @@ class MarketplaceRepository(
                 "recipientId" to targetListing.sellerId,
                 "targetListingId" to targetListing.id,
                 "targetTitle" to targetListing.title.take(120),
-                "offeredTitle" to cleanOffer,
-                "offeredCondition" to offeredCondition.name,
+                "offeredTitle" to offeredListing.title.trim().take(120),
+                "offeredListingId" to offeredListing.id,
+                "offeredCondition" to ItemCondition.fromRaw(offeredListing.condition).name,
                 "status" to SwapStatus.PENDING.name,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            try {
+                docRef.set(payload).await()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                releaseSwapHold(offeredListing.id)
+                throw e
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -802,14 +929,35 @@ class MarketplaceRepository(
             if (newStatus == SwapStatus.ACCEPTED) {
                 acceptSwapAndCloseListing(swapId, uid)
             } else {
-                db.collection("swaps").document(swapId)
-                    .update(
+                val swapRef = db.collection("swaps").document(swapId)
+                db.runTransaction { transaction ->
+                    val snap = transaction.get(swapRef)
+                    val offeredId = snap.getString("offeredListingId").orEmpty()
+                    if ((newStatus == SwapStatus.DECLINED || newStatus == SwapStatus.CANCELLED) && offeredId.isNotBlank()) {
+                        val offeredRef = db.collection("listings").document(offeredId)
+                        val offeredSnap = transaction.get(offeredRef)
+                        if (offeredSnap.exists() &&
+                            offeredSnap.getString("status") == ListingStatus.RESERVED.name &&
+                            !offeredSnap.getString("swapRecipientId").isNullOrBlank()
+                        ) {
+                            transaction.update(
+                                offeredRef,
+                                mapOf(
+                                    "status" to ListingStatus.ACTIVE.name,
+                                    "swapRecipientId" to FieldValue.delete(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                    }
+                    transaction.update(
+                        swapRef,
                         mapOf(
                             "status" to newStatus.name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
-                    .await()
+                }.await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -876,9 +1024,11 @@ class MarketplaceRepository(
         val swapSnap = swapRef.get().await()
         val recipientId = swapSnap.getString("recipientId").orEmpty()
         val targetId = swapSnap.getString("targetListingId").orEmpty()
+        val offeredId = swapSnap.getString("offeredListingId").orEmpty()
         require(recipientId == uid) { "Only the listing owner can accept this swap." }
         require(targetId.isNotBlank()) { "Swap is missing its listing." }
         val listingRef = db.collection("listings").document(targetId)
+        val offeredRef = offeredId.takeIf { it.isNotBlank() }?.let { db.collection("listings").document(it) }
         try {
             db.runTransaction { transaction ->
                 val listingSnap = transaction.get(listingRef)
@@ -886,6 +1036,21 @@ class MarketplaceRepository(
                 val status = listingSnap.getString("status")
                 if (!listingSnap.exists() || sellerId != uid || status != ListingStatus.ACTIVE.name) {
                     throw IllegalStateException("This listing is no longer available to swap.")
+                }
+                if (offeredRef != null) {
+                    val offeredSnap = transaction.get(offeredRef)
+                    val holdFor = offeredSnap.getString("swapRecipientId")
+                    val offeredStatus = offeredSnap.getString("status")
+                    if (!offeredSnap.exists() || holdFor != uid || offeredStatus != ListingStatus.RESERVED.name) {
+                        throw IllegalStateException("The offered listing is no longer available to swap.")
+                    }
+                    transaction.update(
+                        offeredRef,
+                        mapOf(
+                            "status" to ListingStatus.SOLD.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
                 }
                 transaction.update(
                     listingRef,
@@ -907,10 +1072,22 @@ class MarketplaceRepository(
         } catch (e: Exception) {
             val message = generateSequence<Throwable>(e) { it.cause }
                 .mapNotNull { it.message }
-                .firstOrNull { "no longer available" in it }
+                .firstOrNull { "no longer available" in it || "offered listing" in it }
             if (message != null) throw IllegalStateException(message)
             throw e
         }
+    }
+
+    private suspend fun releaseSwapHold(listingId: String) {
+        db.collection("listings").document(listingId)
+            .update(
+                mapOf(
+                    "status" to ListingStatus.ACTIVE.name,
+                    "swapRecipientId" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .await()
     }
 
     private suspend fun uploadJpegIfPresent(path: String, jpeg: ByteArray?): String? {

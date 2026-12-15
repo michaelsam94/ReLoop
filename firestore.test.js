@@ -436,3 +436,163 @@ test("Buyer can rate a released order once, and only the parties can read it", a
   await assertSucceeds(aliceDb.collection("ratings").where("rateeId", "==", ALICE_UID).get());
   await assertFails(charlieDb.collection("ratings").doc("order_held_bob_456").get());
 });
+
+test("Disputes resolve to refund or release, and payments, GPS, billing, and swap listings stay optional", async () => {
+  const { deleteField } = require("firebase/firestore");
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 10000);
+
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("list_gps").set({
+      ...validListing(ALICE_UID, ts),
+      latitude: 30.05,
+      longitude: 31.25,
+      distanceKm: 200,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("listings").doc("list_pay").set(validListing(ALICE_UID, ts)));
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_pay").set({
+      listingId: "list_pay",
+      listingTitle: "Vintage Olive Chore Jacket",
+      bundleCount: 1,
+      buyerId: BOB_UID,
+      sellerId: ALICE_UID,
+      sellerName: "Alice Green",
+      itemSubtotalUsd: 38,
+      buyerProtectionFeeUsd: 2.65,
+      shippingFeeUsd: 4.5,
+      totalPaidUsd: 45.15,
+      deliveryMethod: "COURIER_LABEL",
+      fulfillmentInfo: "RL12345678",
+      escrowStatus: "HELD",
+      paymentStatus: "AUTHORIZED",
+      paymentBrand: "Visa",
+      paymentLast4: "4242",
+      trackingNumber: "RL12345678",
+      shipFrom: "Mission District",
+      shipTo: "Maadi",
+      co2SavedKg: 9.5,
+      waterSavedLiters: 2700,
+      retailSavingsUsd: 82,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_pay").update({
+      escrowStatus: "DISPUTED",
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("order_pay").update({
+      escrowStatus: "REFUNDED",
+      paymentStatus: "VOIDED",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("orders").doc("order_pay").update({
+      escrowStatus: "RELEASED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("listings").doc("list_hold").set(validListing(ALICE_UID, ts)));
+  await assertSucceeds(
+    bobDb.collection("listings").doc("list_hold").update({
+      status: "RESERVED",
+      buyerId: BOB_UID,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("list_hold").update({
+      status: "ACTIVE",
+      buyerId: deleteField(),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("listings").doc("list_dispute").set(validListing(ALICE_UID, ts)));
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_dispute").set({
+      listingId: "list_dispute",
+      listingTitle: "Vintage Olive Chore Jacket",
+      bundleCount: 1,
+      buyerId: BOB_UID,
+      sellerId: ALICE_UID,
+      sellerName: "Alice Green",
+      itemSubtotalUsd: 38,
+      buyerProtectionFeeUsd: 2.65,
+      shippingFeeUsd: 0,
+      totalPaidUsd: 40.65,
+      deliveryMethod: "SAFE_MEETUP",
+      fulfillmentInfo: "Library locker",
+      escrowStatus: "HELD",
+      co2SavedKg: 9.5,
+      waterSavedLiters: 2700,
+      retailSavingsUsd: 82,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_dispute").update({
+      escrowStatus: "DISPUTED",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("orders").doc("order_dispute").update({
+      escrowStatus: "RELEASED",
+      paymentStatus: "CAPTURED",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID, ts)));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      sellerPro: true,
+      subscriptionStatus: "ACTIVE",
+      subscriptionPriceUsd: 9.99,
+      fcmToken: "token-abc",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(bobDb.collection("listings").doc("list_offer").set(validListing(BOB_UID, ts)));
+  await assertSucceeds(
+    bobDb.collection("listings").doc("list_offer").update({
+      status: "RESERVED",
+      swapRecipientId: ALICE_UID,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("swaps").doc("swap_offer").set({
+      proposerId: BOB_UID,
+      proposerName: "Bob Stone",
+      recipientId: ALICE_UID,
+      targetListingId: "list_gps",
+      targetTitle: "Vintage Olive Chore Jacket",
+      offeredTitle: "Vintage Olive Chore Jacket",
+      offeredListingId: "list_offer",
+      offeredCondition: "GENTLY_USED",
+      status: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("listings").doc("list_offer").get());
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("list_offer").update({
+      status: "SOLD",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});

@@ -1,8 +1,13 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -44,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -59,6 +65,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.auth.AuthScreen
 import com.example.auth.signOut
+import com.example.location.DeviceLocation
+import com.example.notifications.DropAlertNotifier
 import com.example.data.ai.ReLoopAiRepository
 import com.example.data.repository.MarketplaceRepository
 import com.example.security.configureAppCheck
@@ -74,6 +82,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.launch
 import com.google.firebase.storage.FirebaseStorage
 
 private data class NavDestination(
@@ -174,6 +184,58 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
     val swapsState by viewModel.swapsState.collectAsStateWithLifecycle()
     val ratingsState by viewModel.ratingsState.collectAsStateWithLifecycle()
+    var viewerLat by remember { mutableStateOf<Double?>(null) }
+    var viewerLng by remember { mutableStateOf<Double?>(null) }
+    val deviceLocation = remember(context) { DeviceLocation(context) }
+    val alertNotifier = remember(context) { DropAlertNotifier(context) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ) {
+            scope.launch {
+                deviceLocation.lastKnown()?.let { fix ->
+                    viewerLat = fix.latitude
+                    viewerLng = fix.longitude
+                    viewModel.updateViewerLocation(fix.latitude, fix.longitude)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(currentUserId) {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            needed += Manifest.permission.ACCESS_FINE_LOCATION
+            needed += Manifest.permission.ACCESS_COARSE_LOCATION
+        } else {
+            deviceLocation.lastKnown()?.let { fix ->
+                viewerLat = fix.latitude
+                viewerLng = fix.longitude
+                viewModel.updateViewerLocation(fix.latitude, fix.longitude)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        }
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                viewModel.savePushToken(token)
+            }
+        }
+    }
+
+    LaunchedEffect(activeListingsState, alertsState, viewerLat, viewerLng) {
+        val listings = activeListingsState as? com.example.data.model.UiState.Success ?: return@LaunchedEffect
+        val alerts = alertsState as? com.example.data.model.UiState.Success ?: return@LaunchedEffect
+        alertNotifier.onMarketChanged(listings.data, alerts.data, viewerLat, viewerLng, currentUserId)
+    }
 
     val aiListingState by viewModel.aiListingState.collectAsStateWithLifecycle()
     val aiBackgroundState by viewModel.aiBackgroundState.collectAsStateWithLifecycle()
@@ -266,8 +328,12 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                             currentUserId = currentUserId,
                             listingsState = activeListingsState,
                             wardrobeState = wardrobeState,
+                            myListingsState = myListingsState,
                             alertsState = alertsState,
                             visualSearchState = visualSearchState,
+                            buyerNeighborhood = (profileState as? com.example.data.model.UiState.Success)?.data?.neighborhood.orEmpty(),
+                            viewerLat = viewerLat,
+                            viewerLng = viewerLng,
                             isBusy = isBusy,
                             onRunVisualSearch = viewModel::runVisualThriftSearch,
                             onClearVisualSearch = viewModel::clearVisualSearch,
@@ -276,8 +342,12 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                                 impactInitialTab = 2
                                 navigateToTab("impact")
                             },
-                            onPlaceEscrowOrder = viewModel::placeEscrowOrder,
-                            onProposeSwap = viewModel::proposeSwap,
+                            onPlaceEscrowOrder = { listing, bundled, method, info, payment, shipFrom, shipTo, done ->
+                                viewModel.placeEscrowOrder(listing, bundled, method, info, payment, shipFrom, shipTo, done)
+                            },
+                            onProposeSwap = { target, offered, done ->
+                                viewModel.proposeSwap(target, offered, done)
+                            },
                             onToggleBump = viewModel::toggleBump,
                             onMarkSold = viewModel::markListingSold,
                             onDeleteListing = viewModel::deleteListing
@@ -346,6 +416,8 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                             swapsState = swapsState,
                             alertsState = alertsState,
                             ratingsState = ratingsState,
+                            viewerLat = viewerLat,
+                            viewerLng = viewerLng,
                             isBusy = isBusy,
                             onMarkShipped = viewModel::markOrderShipped,
                             onConfirmEscrow = viewModel::confirmEscrowOutcome,
@@ -365,6 +437,7 @@ private fun ReLoopAppShell(firebaseUser: FirebaseUser) {
                             ratingsState = ratingsState,
                             isBusy = isBusy,
                             onSaveProfile = viewModel::updateProfile,
+                            onSetSellerPro = viewModel::updateSellerPro,
                             onToggleBump = viewModel::toggleBump,
                             onDeleteListing = viewModel::deleteListing,
                             onSignOut = {

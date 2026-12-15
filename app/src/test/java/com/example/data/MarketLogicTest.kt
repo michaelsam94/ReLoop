@@ -65,6 +65,34 @@ class MarketLogicTest {
         assertEquals("order_1_bob_456", ratingDocumentId("order_1", "bob_456"))
     }
 
+    @Test
+    fun liveDistance_overridesStoredSentinelWhenBothSidesHaveCoordinates() {
+        val listing = listing(distance = 200).copy(latitude = 30.05, longitude = 31.25)
+        val alert = alert(keyword = "jacket", radius = 10)
+        assertFalse(listingMatchesAlert(listing, alert))
+        assertTrue(listingMatchesAlert(listing, alert, viewerLat = 30.0444, viewerLng = 31.2357))
+        assertTrue(haversineKm(30.0444, 31.2357, 30.0444, 31.2357) < 0.001)
+        assertEquals("Mission District", formatDistanceLabel(listing, null, null).substringBefore(" •").ifEmpty { formatDistanceLabel(listing, null, null) })
+        assertTrue(formatDistanceLabel(listing, 30.0444, 31.2357).contains("km"))
+    }
+
+    @Test
+    fun cardHold_keepsBrandAndLast4ForAValidCard() {
+        val hold = cardHoldFromInput("4242424242424242", "12/30", "123", 2026, 12)
+        assertEquals("Visa", hold?.brand)
+        assertEquals("4242", hold?.last4)
+        assertNull(cardHoldFromInput("4242424242424242", "01/20", "123", 2026, 12))
+        assertNull(cardHoldFromInput("4242424242424241", "12/30", "123", 2026, 12))
+    }
+
+    @Test
+    fun courierLabel_usesNeighborhoodsAndAShortTrackingCode() {
+        val label = buildCourierLabel("list_abc12345", "Mission District", "")
+        assertEquals("RLABC12345", label.trackingNumber)
+        assertEquals("Mission District", label.shipFrom)
+        assertEquals("Buyer neighborhood", label.shipTo)
+    }
+
     private fun listing(
         title: String = "Olive chore jacket",
         description: String = "Canvas coat",
